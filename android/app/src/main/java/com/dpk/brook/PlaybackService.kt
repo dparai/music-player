@@ -187,6 +187,7 @@ class PlaybackService : MediaSessionService() {
         val a = buildPlayer(BrookMedia.eqs[0], handleFocus = true)
         val b = buildPlayer(BrookMedia.eqs[1], handleFocus = false)
         players = listOf(a, b)
+        applyRepeat() // the repeat mode from the last time
         BrookMedia.player = a
         setMediaNotificationProvider(
             androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_notification) },
@@ -225,6 +226,7 @@ class PlaybackService : MediaSessionService() {
                         ACTION_REPEAT -> {
                             BrookMedia.repeatOne = !BrookMedia.repeatOne
                             applyRepeat()
+                            BrookMedia.saveRepeat()
                         }
                     }
                     redrawModeButtons()

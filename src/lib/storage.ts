@@ -64,3 +64,12 @@ export function saveView(view: string): void {
 export function loadView(): string | null {
   try { return localStorage.getItem(VIEW_KEY); } catch { return null; }
 }
+
+// Small settings the app should come back to: shuffle, library sort, the "Downloaded" filter.
+export function saveSetting(key: string, value: string): void {
+  try { localStorage.setItem(`deepakmusic_${key}`, value); } catch { /* private mode */ }
+}
+
+export function loadSetting(key: string): string | null {
+  try { return localStorage.getItem(`deepakmusic_${key}`); } catch { return null; }
+}

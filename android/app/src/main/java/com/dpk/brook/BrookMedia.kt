@@ -65,6 +65,7 @@ object BrookMedia {
     // play order, so it is told about a press (modesListener) and tells us its own state (setModes).
     @Volatile var shuffle = false
     @Volatile var repeatOne = false
+    fun saveRepeat() = appContext.getSharedPreferences("modes", Context.MODE_PRIVATE).edit().putBoolean("repeatOne", repeatOne).apply()
     @Volatile var modesChanged: (() -> Unit)? = null    // the service redraws its buttons
     @Volatile var modesListener: (() -> Unit)? = null   // the plugin tells the web UI
 
@@ -102,6 +103,7 @@ object BrookMedia {
             Executors.newFixedThreadPool(2),
         ).apply { maxParallelDownloads = 2 }
         sound = SoundSettings.load(app)
+        repeatOne = app.getSharedPreferences("modes", Context.MODE_PRIVATE).getBoolean("repeatOne", false)
         eqs.forEach { it.update(sound) }
         ready = true
     }

@@ -6,6 +6,7 @@ import {
   subscribeDownloads, downloadsVersion, isDownloaded, downloadState, cancelQueued,
   removeDownload, removeAllDownloads, downloadsSupported, downloadedCount,
 } from "@/lib/downloads";
+import { saveSetting, loadSetting } from "@/lib/storage";
 import { DEBUG_EVENT } from "./DiagPanel";
 import styles from "./Library.module.css";
 
@@ -136,7 +137,10 @@ export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNex
   useSyncExternalStore(subscribeDownloads, downloadsVersion); // redraw when a download starts, ends or is removed
   const [onlySaved, setOnlySaved] = useState(false);
   const [query, setQuery] = useState("");
-  const [sortBy, setSortBy] = useState<SortKey>("title");
+  const [sortBy, setSortBy] = useState<SortKey>(() => {
+    const v = loadSetting("sort");
+    return v === "artist" || v === "album" || v === "created" ? v : "title";
+  });
   const [scrollTop, setScrollTop] = useState(0);
   const [contextMenu, setContextMenu] = useState<{ song: SubsonicSong; x: number; y: number } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
@@ -302,7 +306,7 @@ export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNex
           className={styles.sort}
           aria-label="Sort by"
           value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortKey)}
+          onChange={(e) => { setSortBy(e.target.value as SortKey); saveSetting("sort", e.target.value); }}
         >
           <option value="title">A-Z</option>
           <option value="artist">Artist</option>

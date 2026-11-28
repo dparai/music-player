@@ -10,6 +10,7 @@ import {
   saveLastPlayed, loadLastPlayed,
   saveView, loadView,
   saveSongsCache, loadSongsCache,
+  saveSetting, loadSetting,
 } from "@/lib/storage";
 import { Login } from "@/components/Login";
 import { Library } from "@/components/Library";
@@ -89,6 +90,18 @@ export function App() {
   [songs]);
 
   const [shuffledSongs, setShuffledSongs] = useState<SubsonicSong[]>([]);
+
+  // Shuffle was on when the app was last used: switch it on again once the songs are there.
+  const shuffleRestored = useRef(false);
+  useEffect(() => {
+    if (shuffleRestored.current || sortedSongs.length === 0) return;
+    shuffleRestored.current = true;
+    if (loadSetting("shuffle") === "1") {
+      lastShuffleRef.current = null;
+      setShuffledSongs(shuffleArray(sortedSongs));
+      setShuffled(true);
+    }
+  }, [sortedSongs]);
 
   const playOrder = shuffled ? shuffledSongs : sortedSongs;
 
@@ -300,6 +313,7 @@ export function App() {
   }
 
   function handleShuffle() {
+    saveSetting("shuffle", shuffled ? "0" : "1");
     if (shuffled) {
       setShuffled(false);
       setShuffledSongs([]);
