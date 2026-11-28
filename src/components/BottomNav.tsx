@@ -1,3 +1,4 @@
+import { useFastTap } from "@/lib/fastTap";
 import { DiscIcon, LibraryIcon } from "./icons";
 import styles from "./BottomNav.module.css";
 
@@ -9,11 +10,13 @@ interface Props {
 }
 
 export function BottomNav({ active, onChange }: Props) {
+  const toNow = useFastTap(() => onChange("nowplaying"));
+  const toLib = useFastTap(() => onChange("library"));
   return (
     <nav className={styles.nav} aria-label="Main">
       <button
         className={`${styles.item} ${active === "nowplaying" ? styles.active : ""}`}
-        onClick={() => onChange("nowplaying")}
+        {...toNow}
         aria-current={active === "nowplaying" ? "page" : undefined}
       >
         <DiscIcon size={24} />
@@ -21,7 +24,7 @@ export function BottomNav({ active, onChange }: Props) {
       </button>
       <button
         className={`${styles.item} ${active === "library" ? styles.active : ""}`}
-        onClick={() => onChange("library")}
+        {...toLib}
         aria-current={active === "library" ? "page" : undefined}
       >
         <LibraryIcon size={24} />
