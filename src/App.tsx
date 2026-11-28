@@ -343,6 +343,8 @@ export function App() {
     document.startViewTransition(() => flushSync(apply));
   }, []);
 
+  const openLibrary = useCallback((also?: () => void) => changeView("library", also), [changeView]);
+
   function handleTogglePlay() {
     togglePlayRef.current?.();
   }
@@ -375,6 +377,7 @@ export function App() {
                 shuffled={shuffled}
                 onShuffleToggle={handleShuffle}
                 onNext={handleNext}
+                onOpenLibrary={openLibrary}
                 onPrev={handlePrev}
                 onAdvance={handleAdvance}
                 nextAnalysis={nextAnalysis}

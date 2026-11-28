@@ -82,6 +82,8 @@
   width: min(100%, 380px, 100cqh);
   aspect-ratio: 1;
   margin: 0 auto;
+  touch-action: none; /* a downward drag is the "back to Library" gesture, not a page scroll */
+  will-change: transform;
 }
 
 /* Shared with the mini player, so the cover and play button travel between the

@@ -31,6 +31,8 @@ import styles from "./NowPlaying.module.css";
 import type { TrackShape, TransitionChoice } from "@/lib/dj";
 
 interface Props {
+  // Swipe down on the cover: go to the Library. `also` runs in the same step (it clears the drag).
+  onOpenLibrary?: (also?: () => void) => void;
   song: SubsonicSong | null;
   creds: SubsonicCredentials;
   analysis: SongAnalysis | null;
@@ -167,8 +169,46 @@ export function NowPlaying({
   onNext, onPrev, onAdvance,
   nextAnalysis, nextSong,
   onPlayingChange, onPreparingChange, togglePlayRef,
-  autoMixTracks, onChooseOriginal, upcoming, queueBefore, queueAfter, findSong, online,
+  autoMixTracks, onChooseOriginal, upcoming, queueBefore, queueAfter, findSong, online, onOpenLibrary,
 }: Props) {
+  // Pull the cover down to close the player (like Poweramp): the cover follows the finger, shrinking a little,
+  // and past the threshold (or with a quick flick) the view transition carries it to the mini player.
+  const coverDrag = useRef({ y: 0, x: 0, t: 0, dy: 0, on: false });
+  const coverEl = useRef<HTMLDivElement>(null);
+  const resetCover = useCallback((animate: boolean) => {
+    const el = coverEl.current;
+    if (!el) return;
+    el.style.transition = animate ? "transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.28s" : "none";
+    el.style.transform = "";
+    el.style.opacity = "";
+  }, []);
+  const coverDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onOpenLibrary || window.matchMedia("(min-width: 900px)").matches) return;
+    coverDrag.current = { y: e.clientY, x: e.clientX, t: performance.now(), dy: 0, on: true };
+  };
+  const coverMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const d = coverDrag.current;
+    if (!d.on) return;
+    const dy = e.clientY - d.y;
+    if (d.dy === 0 && (Math.abs(e.clientX - d.x) > Math.abs(dy) || dy < 0)) return; // sideways or upward: not ours
+    if (dy < 6 && d.dy === 0) return;
+    if (d.dy === 0) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
+    d.dy = Math.max(1, dy);
+    const el = coverEl.current;
+    if (!el) return;
+    const p = Math.min(1, d.dy / 320);
+    el.style.transition = "none";
+    el.style.transform = `translateY(${d.dy * 0.9}px) scale(${1 - p * 0.18})`;
+    el.style.opacity = String(1 - p * 0.35);
+  };
+  const coverUp = () => {
+    const d = coverDrag.current;
+    if (!d.on) return;
+    d.on = false;
+    const fast = d.dy / Math.max(1, performance.now() - d.t) > 0.6; // px per ms: a flick
+    if (d.dy > 90 || (fast && d.dy > 30)) onOpenLibrary?.(() => resetCover(false));
+    else resetCover(true);
+  };
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
   const [activeDeck, setActiveDeck] = useState<Deck>("A");
@@ -1485,7 +1525,14 @@ export function NowPlaying({
       <div className={styles.player}>
         <div className={`${styles.coverCollapse} ${lyricsOpen ? styles.collapsed : ""}`} aria-hidden={lyricsOpen}>
           <div className={styles.coverInner}>
-            <div className={styles.coverWrap}>
+            <div
+              ref={coverEl}
+              className={styles.coverWrap}
+              onPointerDown={coverDown}
+              onPointerMove={coverMove}
+              onPointerUp={coverUp}
+              onPointerCancel={coverUp}
+            >
               {coverSrc ? (
                 <img key={coverSrc} className={styles.cover} src={coverSrc} alt={`Cover of ${song.album ?? song.title}`} />
               ) : (
