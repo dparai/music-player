@@ -1,5 +1,6 @@
 import type { SubsonicSong, SubsonicCredentials } from "@/lib/subsonic";
 import { coverArtUrl } from "@/lib/subsonic";
+import { CoverImg } from "./CoverImg";
 import { useFastTap } from "@/lib/fastTap";
 import { PlayIcon, PauseIcon, NoteIcon, SpinnerIcon } from "./icons";
 import styles from "./MiniPlayer.module.css";
@@ -31,7 +32,7 @@ export function MiniPlayer({ song, creds, playing, loading, progress, onToggle, 
       }}
     >
       {song.coverArt ? (
-        <img className={styles.art} src={coverArtUrl(creds, song.coverArt, "96")} alt="" />
+        <CoverImg className={styles.art} src={coverArtUrl(creds, song.coverArt, "96")} />
       ) : (
         <div className={styles.artPlaceholder}><NoteIcon size={20} /></div>
       )}

@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import type { SubsonicSong, SubsonicCredentials, SongAnalysis } from "@/lib/subsonic";
 import { streamUrl, coverArtUrl } from "@/lib/subsonic";
+import { CoverImg } from "./CoverImg";
 import { loadQuality, saveQuality, streamFormat, transcodeFor, type Quality } from "@/lib/quality";
 import { knownSeekable, whenSeekable } from "@/lib/streamReady";
 import { QualityMenu } from "./QualityMenu";
@@ -1534,7 +1535,7 @@ export function NowPlaying({
               onPointerCancel={coverUp}
             >
               {coverSrc ? (
-                <img key={coverSrc} className={styles.cover} src={coverSrc} alt={`Cover of ${song.album ?? song.title}`} />
+                <CoverImg key={coverSrc} className={styles.cover} src={coverSrc} />
               ) : (
                 <div className={styles.coverPlaceholder}><NoteIcon size={64} /></div>
               )}

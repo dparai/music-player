@@ -1,6 +1,7 @@
 import { memo, useState, useMemo, useCallback, useRef, useEffect, useSyncExternalStore } from "react";
 import type { SubsonicSong, SubsonicCredentials } from "@/lib/subsonic";
 import { coverArtUrl } from "@/lib/subsonic";
+import { CoverImg } from "./CoverImg";
 import { SearchIcon, MoreIcon, LogoutIcon, NoteIcon, NextIcon, TrashIcon, CheckIcon } from "./icons";
 import {
   subscribeDownloads, downloadsVersion, isDownloaded, downloadState, cancelQueued,
@@ -101,16 +102,7 @@ const Row = memo(function Row({ song, top, badge, active, saved, dl, coverSrc, i
         >
           {coverSrc ? (
             <span className={styles.coverBox}>
-              <img
-                className={styles.cover}
-                src={coverSrc}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                ref={(img) => { if (img?.complete) img.classList.add(styles.coverIn!); }}
-                onLoad={(e) => e.currentTarget.classList.add(styles.coverIn!)}
-                onError={(e) => e.currentTarget.classList.add(styles.coverIn!)}
-              />
+              <CoverImg className={styles.cover} src={coverSrc} loadedClass={styles.coverIn} />
             </span>
           ) : (
             <div className={styles.coverPlaceholder}><NoteIcon size={20} /></div>
