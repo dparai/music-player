@@ -15,8 +15,13 @@ import uvicorn
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analysis_v2 import ANALYSIS_VERSION, MAX_DEMUCS_ATTEMPTS, analyze_track as analyze_v2, demucs_available  # noqa: E402
 from auth import NAVIDROME, require_user, subsonic_user_ok  # noqa: E402
-from cover_cache import CoverCache, clean_params as clean_cover_params, navidrome_fetcher, warm as cover_warm  # noqa: E402
-from navidrome_ids import navidrome_ids, navidrome_titles  # noqa: E402
+from cover_cache import (  # noqa: E402
+    CoverCache, clean_params as clean_cover_params, navidrome_fetcher, song_cover_id as cover_song_id,
+    warm as cover_warm, warm_one as cover_warm_one,
+)
+from navidrome_ids import NAVIDROME_DB, navidrome_ids, navidrome_songs, navidrome_titles  # noqa: E402
+from play_check import play_check, transcode_commands  # noqa: E402
+import readiness  # noqa: E402
 from cleanup import prune_lyrics_cache  # noqa: E402
 from lrclib import lookup_any as lrclib_lookup  # noqa: E402
 
@@ -95,6 +100,7 @@ def init_db():
                 conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {typ}")
         conn.execute("CREATE INDEX IF NOT EXISTS tracks_navidrome_id ON tracks(navidrome_id)")
         conn.commit()
+        readiness.init_songs(conn)
         conn.close()
 
 # --- Analysis ---
@@ -238,6 +244,60 @@ def _demucs_retry_paths() -> set[str]:
         c.close()
     return rows
 
+# --- Readiness: a song new to the library is shown once it is analysed, plays, and has covers ---
+_last_auth: dict[str, str] | None = None  # the last app login seen (u, t, s): used to warm covers
+
+def _with_db(fn):
+    with _db_lock:
+        conn = get_db()
+        try:
+            return fn(conn)
+        finally:
+            conn.close()
+
+def _track_songs(on_disk: set[str], done: set[str]) -> None:
+    now = time.time()
+    def go(conn):
+        readiness.seen(conn, on_disk, now)
+        readiness.migrate_existing(conn, done, now)
+    _with_db(go)
+
+def _is_ready(path: str) -> bool:
+    return _with_db(lambda c: readiness.is_ready(c, path))
+
+def _set_stage(path: str, stage: str, error: str | None = None) -> None:
+    _with_db(lambda c: readiness.set_stage(c, path, stage, error))
+
+def _warm_covers(path: str) -> None:
+    """Best effort: put the song's covers in the cache. Never blocks readiness (covers also load on demand)."""
+    auth = _last_auth
+    song = navidrome_songs().get(os.path.normpath(path))
+    if not auth or not song:
+        return
+    try:
+        cover_id = cover_song_id(NAVIDROME, auth, song[0])
+        if cover_id and not cover_id.endswith("_0"):  # "_0": no art (the app draws a vinyl)
+            cover_warm_one(_cover_cache, NAVIDROME, auth, cover_id)
+    except Exception as e:
+        print(f"  cover warm skipped: {e}", flush=True)
+
+def _finish(path: str, recheck: bool = True) -> None:
+    """After the analysis: play check (unless told the file is unchanged), covers, then ready."""
+    if recheck:
+        _set_stage(path, "play-check")
+        try:
+            reason = play_check(path, transcode_commands(NAVIDROME_DB))
+        except Exception as e:
+            print(f"  play check could not run: {e}", flush=True)
+            reason = None if _is_ready(path) else "the play check could not run"
+        if reason:
+            _set_stage(path, "failed", reason)
+            print(f"  play check: {reason}", flush=True)
+            return
+    _set_stage(path, "covers")
+    _warm_covers(path)
+    _with_db(lambda c: readiness.mark_ready(c, path, time.time()))
+
 def _scan():
     try:
         os.nice(10)  # this thread only (Linux): keep Navidrome streaming smooth
@@ -246,9 +306,13 @@ def _scan():
     _rescan_requested.clear()
     on_disk = _list_audio()
     done, known = _prune_and_link(on_disk)
+    _track_songs(on_disk, done)
     # New files first, then outdated or replaced rows, then Demucs retries.
     retries = _demucs_retry_paths()
     queue = sorted(on_disk - done, key=lambda p: (p in known, p in retries, p))
+    # Analysed but never made ready (the play check is new, or a restart came between the steps).
+    for path in sorted(p for p in done if not _is_ready(p)):
+        _finish(path, recheck=True)
     if not queue:
         print("No new tracks to analyze.", flush=True)
         return
@@ -262,6 +326,7 @@ def _scan():
             _rescan_requested.clear()
             on_disk = _list_audio()
             done, known = _prune_and_link(on_disk)
+            _track_songs(on_disk, done)
             last_link = time.monotonic()
             queued = set(queue)
             fresh = sorted(p for p in on_disk - done - known - queued - failed)
@@ -279,10 +344,15 @@ def _scan():
         n += 1
         print(f"  [{n}/{n + len(queue)}] {Path(path).name}...", flush=True)
         try:
+            _set_stage(path, "analysing")
             _analyse_one(path)
         except Exception as e:
             failed.add(path)
+            _set_stage(path, "failed", "the analysis failed")
             print(f"  FAILED: {e}", flush=True)
+            continue
+        # A Demucs retry of a song that is already ready changes only its vocals: no new play check.
+        _finish(path, recheck=not (path in retries and _is_ready(path)))
 
     with _db_lock:
         conn = get_db()
@@ -397,6 +467,8 @@ def get_cover_art(request: Request, id: str = "", size: str | None = None, if_no
     if got is None:
         raise HTTPException(404, "no such cover")
     body, ctype, hit = got
+    global _last_auth
+    _last_auth = auth
     _warm_once(auth)
     return Response(content=body, media_type=ctype, headers={**headers, "X-Cover-Cache": "hit" if hit else "miss"})
 

@@ -74,3 +74,28 @@ def navidrome_titles(on_disk: set[str], db_path: str = NAVIDROME_DB, music_dir: 
         if os.path.normpath(path) in on_disk:
             out.append((title or "", float(duration or 0)))
     return out
+
+
+def navidrome_songs(db_path: str = NAVIDROME_DB, music_dir: str = MUSIC_DIR) -> dict[str, tuple[str, str, str]]:
+    """{absolute file path: (navidrome song id, title, artist)}. Empty dict if the DB can't be read."""
+    try:
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
+    except sqlite3.Error:
+        return {}
+    try:
+        try:
+            rows = con.execute(
+                "SELECT m.id, m.title, m.artist, m.path, l.path FROM media_file m LEFT JOIN library l ON l.id = m.library_id"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = [(i, t, a, p, None) for i, t, a, p in con.execute("SELECT id, title, artist, path FROM media_file")]
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+    out: dict[str, tuple[str, str, str]] = {}
+    for song_id, title, artist, path, root in rows:
+        if not os.path.isabs(path):
+            path = os.path.join(root or music_dir, path)
+        out[os.path.normpath(path)] = (song_id, title or "", artist or "")
+    return out

@@ -146,6 +146,27 @@ def song_cover_ids(base: str, auth: dict[str, str]) -> list[str]:
         offset += 500
 
 
+def song_cover_id(base: str, auth: dict[str, str], song_id: str) -> str | None:
+    """The cover id Navidrome gives one song (getSong), or None."""
+    q = {**auth, "v": "1.16.1", "c": "brook-cover", "f": "json", "id": song_id}
+    with urllib.request.urlopen(f"{base}/rest/getSong?{urllib.parse.urlencode(q)}", timeout=15) as r:
+        return json.load(r)["subsonic-response"].get("song", {}).get("coverArt")
+
+
+def warm_one(cache: CoverCache, base: str, auth: dict[str, str], cover_id: str) -> int:
+    """Cache one cover at every size the app uses. Returns how many sizes were fetched."""
+    fetch_up = navidrome_fetcher(base, auth)
+    fetched = 0
+    for size in WARM_SIZES:
+        if cache.has(cover_id, str(size)):
+            continue
+        got = fetch_up(cover_id, str(size))
+        if got:
+            cache._store(key_for(cover_id, str(size)), got[0], got[1])
+            fetched += 1
+    return fetched
+
+
 def warm(cache: CoverCache, base: str, auth: dict[str, str], pause: float = 0.05) -> dict[str, int]:
     """Fill Redis with every cover at every size the app uses. Skips what is there."""
     done = fetched = failed = 0
