@@ -105,6 +105,12 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual((row["stage"], row["error"], row["attempts"]), ("waiting", None, 0))
         self.assertFalse(reset_for_retry(self.c, "/gone"))
 
+    def test_retry_restarts_the_three_day_clock(self):
+        seen(self.c, {"/s"}, 0)
+        self.assertEqual(len(stuck(self.c, 80 * 3600, T)), 1)
+        reset_for_retry(self.c, "/s", now=80 * 3600)
+        self.assertEqual(stuck(self.c, 81 * 3600, T), [])
+
     def test_failure_counted_once_per_hour(self):
         self.assertTrue(record_failure(self.c, "A", "416", 0))
         self.assertFalse(record_failure(self.c, "A", "416", 3599))

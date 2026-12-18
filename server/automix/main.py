@@ -6,6 +6,7 @@ import os
 import sqlite3
 import sys
 import threading
+import urllib.parse
 import time
 from pathlib import Path
 
@@ -472,14 +473,61 @@ def get_cover_art(request: Request, id: str = "", size: str | None = None, if_no
     _warm_once(auth)
     return Response(content=body, media_type=ctype, headers={**headers, "X-Cover-Cache": "hit" if hit else "miss"})
 
-@app.post("/automix/rescan", dependencies=[Depends(require_user)])
-def rescan():
+def _start_scan() -> str:
     if _scan_lock.locked():
         _rescan_requested.set()
-        return {"status": "queued"}  # the running scan picks new files up next
-    thread = threading.Thread(target=scan_and_analyze, daemon=True)
-    thread.start()
-    return {"status": "scan_started"}
+        return "queued"  # the running scan picks new files up next
+    threading.Thread(target=scan_and_analyze, daemon=True).start()
+    return "scan_started"
+
+@app.post("/automix/rescan", dependencies=[Depends(require_user)])
+def rescan():
+    return {"status": _start_scan()}
+
+# --- Library status: which songs the app hides, and what to tell the user ---
+def _remember_auth(request: Request | None) -> None:
+    """The app's login from AutoMix's own headers: the scan uses it to warm new songs' covers."""
+    global _last_auth
+    if request is None:
+        return
+    h = request.headers
+    u, t, s_ = h.get("x-subsonic-user"), h.get("x-subsonic-token"), h.get("x-subsonic-salt")
+    if u and t and s_:
+        _last_auth = {"u": urllib.parse.unquote(u), "t": t, "s": s_}
+
+@app.get("/automix/library-status", dependencies=[Depends(require_user)])
+def library_status(request: Request = None):  # type: ignore[assignment]
+    _remember_auth(request)
+    songs = navidrome_songs()
+    ids = {p: v[0] for p, v in songs.items()}
+    by_id = {v[0]: v for v in songs.values()}
+    now = time.time()
+    def go(conn):
+        return (readiness.hidden_ids(conn, ids), readiness.preparing_count(conn, ids),
+                readiness.stuck(conn, now, songs), readiness.failures(conn, now))
+    hidden, preparing, stuck, fails = _with_db(go)
+    for f in fails:
+        f["title"] = by_id.get(f["id"], ("", "", ""))[1]
+    return {"hidden": hidden, "preparing": preparing, "stuck": stuck, "play_failures": fails}
+
+@app.post("/automix/retry", dependencies=[Depends(require_user)])
+def retry_song(body: dict):
+    song_id = str(body.get("id") or "")
+    path = next((p for p, v in navidrome_songs().items() if v[0] == song_id), None)
+    if not path or not os.path.exists(path):
+        return {"status": "gone"}
+    if not _with_db(lambda c: readiness.reset_for_retry(c, path, time.time())):
+        return {"status": "gone"}
+    _start_scan()
+    return {"status": "queued"}
+
+@app.post("/automix/play-failure", dependencies=[Depends(require_user)])
+def play_failure(body: dict):
+    song_id = str(body.get("id") or "")
+    if not song_id:
+        return {"counted": False}
+    reason = str(body.get("reason") or "")
+    return {"counted": _with_db(lambda c: readiness.record_failure(c, song_id, reason, time.time()))}
 
 @app.get("/automix/stats", dependencies=[Depends(require_user)])
 def stats():

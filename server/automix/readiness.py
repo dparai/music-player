@@ -72,8 +72,11 @@ def mark_ready(conn: sqlite3.Connection, path: str, now: float) -> None:
     conn.commit()
 
 
-def reset_for_retry(conn: sqlite3.Connection, path: str) -> bool:
-    cur = conn.execute("UPDATE songs SET stage = 'waiting', error = NULL, attempts = 0 WHERE path = ?", (path,))
+def reset_for_retry(conn: sqlite3.Connection, path: str, now: float | None = None) -> bool:
+    """Try a song again. For a song never ready, the 3-day clock starts over (`now`)."""
+    cur = conn.execute("UPDATE songs SET stage = 'waiting', error = NULL, attempts = 0,"
+                       " first_seen = CASE WHEN ready_at IS NULL AND ? IS NOT NULL THEN ? ELSE first_seen END"
+                       " WHERE path = ?", (now, now, path))
     conn.commit()
     return cur.rowcount > 0
 
