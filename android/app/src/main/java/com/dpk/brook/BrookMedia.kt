@@ -1,6 +1,7 @@
 package com.dpk.brook
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -106,6 +107,11 @@ object BrookMedia {
         repeatOne = app.getSharedPreferences("modes", Context.MODE_PRIVATE).getBoolean("repeatOne", false)
         eqs.forEach { it.update(sound) }
         ready = true
+    }
+
+    // Forget the phone's copy of a streamed song (for example one stored with a wrong length).
+    fun dropCached(key: String) {
+        try { streamCache.removeResource(key) } catch (e: Exception) { Log.w("BrookPlayer", "dropCached $key: ${e.message}") }
     }
 
     // The whole song is in this cache.

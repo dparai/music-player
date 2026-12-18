@@ -48,6 +48,7 @@ class Prefetcher {
                     if (gen != generation.get()) return@execute
                     Log.w(TAG, "prefetch of $key failed: ${e.message}")
                     if (e !is HttpDataSource.InvalidResponseCodeException) return@execute
+                    if (e.responseCode == 416) BrookMedia.dropCached(key)
                 } finally {
                     if (writer === w) writer = null
                 }

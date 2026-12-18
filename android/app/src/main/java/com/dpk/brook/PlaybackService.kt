@@ -44,6 +44,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val main = Handler(Looper.getMainLooper())
     private var retries = 0
+    private val retry416 = RetryPolicy()
     private var skips = 0   // songs in a row that failed without one playing
     private var stalls = 0
     private val prefetcher = Prefetcher()
@@ -136,7 +137,10 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(state: Int) {
             // The player a song is coming in on is "secondary" until the mix finishes: log it too.
             Log.i(TAG, "state=$state playWhenReady=${player.playWhenReady} id=${player.currentMediaItem?.mediaId}${if (isPrimary(player)) "" else " (next)"}")
-            if (state == Player.STATE_READY && isPrimary(player)) { retries = 0; skips = 0; stalls = 0 }
+            if (state == Player.STATE_READY && isPrimary(player)) {
+                retries = 0; skips = 0; stalls = 0
+                player.currentMediaItem?.mediaId?.let { retry416.reset(it) }
+            }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -293,6 +297,14 @@ class PlaybackService : MediaSessionService() {
         val http = error.cause as? HttpDataSource.InvalidResponseCodeException
         val code = http?.responseCode
         val gone = code == 404 || code == 410
+        // 416: the length the player holds is wrong (a bad cached copy). Once per song: drop it, load afresh.
+        val item = player.currentMediaItem
+        if (code == 416 && item != null && retry416.on416(item.mediaId)) {
+            Log.i(TAG, "416 on ${item.mediaId}: dropping its cached copy and loading it again")
+            item.localConfiguration?.customCacheKey?.let { BrookMedia.dropCached(it) }
+            player.prepare()
+            return
+        }
         val serverFailed = http != null && !gone
         val network = !gone && error.errorCode in listOf(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
