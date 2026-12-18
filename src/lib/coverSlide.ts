@@ -51,3 +51,33 @@ export function decodeWithin(img: HTMLImageElement, ms: number): Promise<boolean
     );
   });
 }
+
+// Swipe on the cover. The first 6 px of movement decide what the drag is, and it stays that.
+export const SWIPE_DECIDE_PX = 6;
+export const SWIPE_COMMIT = 0.35;     // of the cover's width
+export const SWIPE_FLICK = 0.5;       // px per ms
+
+export function classifyGesture(dx: number, dy: number): "pending" | "sideways" | "down" | "ignore" {
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < SWIPE_DECIDE_PX) return "pending";
+  if (Math.abs(dx) > Math.abs(dy)) return "sideways";
+  return dy > 0 ? "down" : "ignore";
+}
+
+// Past the first or last song the cover moves a third as far as the finger, then springs back.
+export function rubberBand(dx: number, canGo: boolean): number {
+  return canGo ? dx : dx / 3;
+}
+
+export const FLICK_MIN_PX = 24;       // a flick still has to travel this far
+
+export function swipeDecision(dx: number, widthPx: number, velocityPxPerMs: number, canGo: boolean): "commit" | "back" {
+  if (!canGo) return "back";
+  if (Math.abs(dx) > widthPx * SWIPE_COMMIT) return "commit";
+  return Math.abs(velocityPxPerMs) > SWIPE_FLICK && Math.abs(dx) >= FLICK_MIN_PX ? "commit" : "back";
+}
+
+// Finger speed between two moves. Events can arrive almost together; a gap under one frame
+// (16 ms) is counted as a frame, so two quick events can't fake a flick.
+export function swipeVelocity(movedPx: number, dtMs: number): number {
+  return movedPx / Math.max(dtMs, 16);
+}

@@ -70,14 +70,19 @@ export const CoverStack = forwardRef<CoverStackHandle, {
       return;
     }
     shown.current = songId;
-    stopRunning();
     if (swiped.current === songId) {
-      // The swipe already slid this cover into place: just make it the only layer.
+      // The swipe is sliding this cover into place: when it lands, make it the only layer.
       swiped.current = null;
-      setPeek(null);
-      setLayers([{ id: songId, art }]);
+      const anims = running.current;
+      void Promise.allSettled(anims.map((x) => x.finished)).then(() => {
+        if (shown.current !== songId) return;
+        running.current = [];
+        setPeek(null);
+        setLayers([{ id: songId, art }]);
+      });
       return;
     }
+    stopRunning();
     if (mode === "none" || dir === 0) {
       pending.current = null;
       setLayers([{ id: songId, art }]);
@@ -98,12 +103,21 @@ export const CoverStack = forwardRef<CoverStackHandle, {
     if (!outEl || !inEl) return;
     const w = width();
     const d = p.dir === -1 ? -1 : 1;
-    const done = () => setLayers((l) => (l.length > 1 && l[1]!.id === p.id ? [l[1]!] : l));
+    // When the incoming card lands: drop the old card, and take the finished animation off the new
+    // one (it ends where the card rests anyway). Uses the `finished` promise, not the `finish` event,
+    // which only fires when a frame is drawn.
+    const land = (inAnim: Animation) => {
+      void inAnim.finished.then(() => {
+        if (running.current.includes(inAnim)) running.current = [];
+        inAnim.cancel();
+        setLayers((l) => (l.length > 1 && l[1]!.id === p.id ? [l[1]!] : l));
+      }, () => { /* cancelled by a newer change */ });
+    };
     if (p.mode === "fade") {
       const fin = inEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: FADE_MS, easing: "ease", fill: "both" });
       const fout = outEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: FADE_MS, easing: "ease", fill: "both" });
       running.current = [fin, fout];
-      fin.onfinish = done;
+      land(fin);
       return;
     }
     const frames = slideFrames(d, w);
@@ -111,13 +125,13 @@ export const CoverStack = forwardRef<CoverStackHandle, {
     inEl.style.transform = `translateX(${d * travel(w)}px)`;
     const img = inEl.querySelector("img");
     void (img ? decodeWithin(img, DECODE_WAIT_MS) : Promise.resolve(true)).then(() => {
-      if (!inEl.isConnected) return;
       inEl.style.transform = "";
+      if (!inEl.isConnected || shown.current !== p.id) return; // a newer song took over meanwhile
       const opts: KeyframeAnimationOptions = { duration: SLIDE_MS, easing: SLIDE_EASE, fill: "both" };
       const a = inEl.animate(frames.in, opts);
       const b = outEl.animate(frames.out, opts);
       running.current = [a, b];
-      a.onfinish = () => { running.current = []; done(); };
+      land(a);
     });
   }, [layers]);
 
@@ -143,11 +157,12 @@ export const CoverStack = forwardRef<CoverStackHandle, {
         cur.animate([{ transform: `translateX(${from}px)` }, { transform: "translateX(0px)" }], back);
         cur.style.transform = "";
         const pe = peekEl.current;
+        if (!pe) setPeek(null); // released before the neighbour card was even drawn
         if (pe) {
           const pFrom = new DOMMatrixReadOnly(getComputedStyle(pe).transform).m41;
           const end = dir * travel(w);
-          pe.animate([{ transform: `translateX(${pFrom}px)` }, { transform: `translateX(${end}px)` }], back)
-            .onfinish = () => setPeek(null);
+          void pe.animate([{ transform: `translateX(${pFrom}px)` }, { transform: `translateX(${end}px)` }], back)
+            .finished.then(() => setPeek(null), () => { /* a new drag took over */ });
           pe.style.transform = `translateX(${end}px)`;
         }
         return;
@@ -189,7 +204,12 @@ export const CoverStack = forwardRef<CoverStackHandle, {
         </div>
       ))}
       {peek && (
-        <div ref={peekEl} data-cover-layer="" className={styles.layer}>
+        <div
+          ref={peekEl}
+          data-cover-layer=""
+          className={styles.layer}
+          style={{ transform: `translateX(${peek.dir * travel(width())}px)` }}
+        >
           {renderArt(peek.art)}
         </div>
       )}

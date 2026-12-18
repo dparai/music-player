@@ -2,7 +2,7 @@ import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import type { SubsonicSong, SubsonicCredentials, SongAnalysis } from "@/lib/subsonic";
 import { streamUrl, coverArtUrl } from "@/lib/subsonic";
 import { CoverStack, type CoverArt, type CoverStackHandle } from "./CoverStack";
-import { slideMode, type SlideDir } from "@/lib/coverSlide";
+import { classifyGesture, rubberBand, slideMode, swipeDecision, swipeVelocity, type SlideDir } from "@/lib/coverSlide";
 import { loadQuality, saveQuality, streamFormat, transcodeFor, type Quality } from "@/lib/quality";
 import { knownSeekable, whenSeekable } from "@/lib/streamReady";
 import { hasArt } from "@/lib/coverArt";
@@ -176,7 +176,10 @@ export function NowPlaying({
 }: Props) {
   // Pull the cover down to close the player (like Poweramp): the cover follows the finger, shrinking a little,
   // and past the threshold (or with a quick flick) the view transition carries it to the mini player.
-  const coverDrag = useRef({ y: 0, x: 0, t: 0, dy: 0, on: false });
+  const coverDrag = useRef<{
+    y: number; x: number; t: number; dy: number; on: boolean;
+    kind: "pending" | "sideways" | "down" | "ignore"; dx: number; lx: number; lt: number; v: number;
+  }>({ y: 0, x: 0, t: 0, dy: 0, on: false, kind: "pending", dx: 0, lx: 0, lt: 0, v: 0 });
   const coverEl = useRef<HTMLDivElement>(null);
   const coverStack = useRef<CoverStackHandle>(null);
   const resetCover = useCallback((animate: boolean) => {
@@ -186,17 +189,32 @@ export function NowPlaying({
     el.style.transform = "";
     el.style.opacity = "";
   }, []);
+  // Drag on the cover: down goes to the Library; sideways changes songs (the cover follows the finger).
+  // The first 6 px decide which, and the drag stays that for good.
   const coverDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!onOpenLibrary || window.matchMedia("(min-width: 900px)").matches) return;
-    coverDrag.current = { y: e.clientY, x: e.clientX, t: performance.now(), dy: 0, on: true };
+    if (window.matchMedia("(min-width: 900px)").matches) return;
+    coverDrag.current = { y: e.clientY, x: e.clientX, t: performance.now(), dy: 0, on: true, kind: "pending", dx: 0, lx: e.clientX, lt: performance.now(), v: 0 };
   };
   const coverMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = coverDrag.current;
     if (!d.on) return;
+    const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
-    if (d.dy === 0 && (Math.abs(e.clientX - d.x) > Math.abs(dy) || dy < 0)) return; // sideways or upward: not ours
-    if (dy < 6 && d.dy === 0) return;
-    if (d.dy === 0) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
+    if (d.kind === "pending") {
+      const k = classifyGesture(dx, dy);
+      if (k === "pending") return;
+      if (k === "ignore" || (k === "down" && !onOpenLibrary)) { d.on = false; return; }
+      d.kind = k;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+    if (d.kind === "sideways") {
+      const now = performance.now();
+      if (e.clientX !== d.lx) d.v = swipeVelocity(e.clientX - d.lx, now - d.lt);
+      d.lx = e.clientX; d.lt = now; d.dx = dx;
+      const canGo = dx < 0 ? !!nextSongRef.current : !!queueBefore?.length;
+      coverStack.current?.dragTo(rubberBand(dx, canGo));
+      return;
+    }
     d.dy = Math.max(1, dy);
     const el = coverEl.current;
     if (!el) return;
@@ -209,6 +227,16 @@ export function NowPlaying({
     const d = coverDrag.current;
     if (!d.on) return;
     d.on = false;
+    if (d.kind === "sideways") {
+      const dir: 1 | -1 = d.dx < 0 ? 1 : -1;
+      const canGo = dir === 1 ? !!nextSongRef.current : !!queueBefore?.length;
+      const width = coverEl.current?.clientWidth || 300;
+      const commit = swipeDecision(d.dx, width, d.v, canGo) === "commit";
+      coverStack.current?.release(commit, dir);
+      if (commit) (dir === 1 ? onNextRef.current : onPrevRef.current)();
+      return;
+    }
+    if (d.kind !== "down") return;
     const fast = d.dy / Math.max(1, performance.now() - d.t) > 0.6; // px per ms: a flick
     if (d.dy > 90 || (fast && d.dy > 30)) onOpenLibrary?.(() => resetCover(false));
     else resetCover(true);

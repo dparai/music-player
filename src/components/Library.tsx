@@ -107,7 +107,7 @@ const Row = memo(function Row({ song, top, badge, active, saved, dl, coverSrc, i
               <CoverImg className={styles.cover} src={coverSrc} loadedClass={styles.coverIn} />
             </span>
           ) : (
-            <span className={styles.coverBox}><VinylArt seed={song.id} className={styles.cover} /></span>
+            <span className={styles.coverBox}><VinylArt seed={song.id} className={`${styles.cover} ${styles.coverIn}`} /></span>
           )}
           <div className={styles.info}>
             <span className={styles.songTitle}>{song.title}</span>
