@@ -355,7 +355,11 @@ export function App() {
     const canMorph = typeof document.startViewTransition === "function"
       && !window.matchMedia("(min-width: 900px)").matches;
     if (!canMorph) { apply(); return; }
-    document.startViewTransition(() => flushSync(apply));
+    // NowPlaying reads this to skip its cover slide while the view morphs.
+    const root = document.documentElement;
+    root.dataset.morph = "1";
+    const t = document.startViewTransition(() => flushSync(apply));
+    void t.finished.finally(() => { delete root.dataset.morph; });
   }, []);
 
   const openLibrary = useCallback((also?: () => void) => changeView("library", also), [changeView]);

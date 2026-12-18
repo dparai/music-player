@@ -1,0 +1,29 @@
+.stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+/* Each card fills the box; only transform and opacity ever animate. */
+.layer {
+  position: absolute;
+  inset: 0;
+  will-change: transform;
+}
+
+.fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* The image sits over the vinyl and fades in once it has loaded, so a card is never blank. */
+.img {
+  opacity: 0;
+  transition: opacity 0.25s ease;
+}
+
+.img.loaded {
+  opacity: 1;
+}

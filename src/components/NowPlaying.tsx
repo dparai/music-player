@@ -1,11 +1,11 @@
 import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import type { SubsonicSong, SubsonicCredentials, SongAnalysis } from "@/lib/subsonic";
 import { streamUrl, coverArtUrl } from "@/lib/subsonic";
-import { CoverImg } from "./CoverImg";
+import { CoverStack, type CoverArt, type CoverStackHandle } from "./CoverStack";
+import { slideMode, type SlideDir } from "@/lib/coverSlide";
 import { loadQuality, saveQuality, streamFormat, transcodeFor, type Quality } from "@/lib/quality";
 import { knownSeekable, whenSeekable } from "@/lib/streamReady";
 import { hasArt } from "@/lib/coverArt";
-import { VinylArt } from "./VinylArt";
 import { QualityMenu } from "./QualityMenu";
 import { SoundMenu } from "./SoundMenu";
 import {
@@ -178,6 +178,7 @@ export function NowPlaying({
   // and past the threshold (or with a quick flick) the view transition carries it to the mini player.
   const coverDrag = useRef({ y: 0, x: 0, t: 0, dy: 0, on: false });
   const coverEl = useRef<HTMLDivElement>(null);
+  const coverStack = useRef<CoverStackHandle>(null);
   const resetCover = useCallback((animate: boolean) => {
     const el = coverEl.current;
     if (!el) return;
@@ -1433,6 +1434,44 @@ export function NowPlaying({
 
   // Lyrics are fetched on first open, then on every song change while the panel is open.
   const [lyricsOpen, setLyricsOpen] = useState(false);
+
+  // Song change: which way the covers slide, and whether they slide at all. Worked out once per
+  // change: forward unless the new song is the one before (Previous, or a swipe right).
+  const art = (s: SubsonicSong | null | undefined): CoverArt | null =>
+    s ? { src: hasArt(s.coverArt) ? coverArtUrl(creds, s.coverArt, "512") : null, seed: s.id } : null;
+  const prevSong = queueBefore?.length ? queueBefore[queueBefore.length - 1]! : null;
+  const neighbours = useRef<{ next: string | null; prev: string | null }>({ next: null, prev: null });
+  const change = useRef<{ id: string | null; dir: SlideDir; mode: "slide" | "fade" | "none"; text: { title: string; artist: string; album?: string } | null }>(
+    { id: null, dir: 0, mode: "none", text: null },
+  );
+  const lastText = useRef<{ title: string; artist: string; album?: string } | null>(null);
+  if (song && change.current.id !== song.id) {
+    const first = change.current.id === null;
+    const dir: SlideDir = neighbours.current.prev === song.id && neighbours.current.next !== song.id ? -1 : 1;
+    const mode = slideMode({
+      first,
+      hidden: typeof document !== "undefined" && document.hidden,
+      reducedMotion: typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      lyricsOpen,
+      morphing: typeof document !== "undefined" && document.documentElement.dataset.morph === "1",
+    });
+    change.current = { id: song.id, dir, mode, text: mode === "none" ? null : lastText.current };
+  }
+  useEffect(() => {
+    neighbours.current = { next: nextSong?.id ?? null, prev: prevSong?.id ?? null };
+  });
+  useEffect(() => {
+    if (song) lastText.current = { title: song.title, artist: song.artist ?? "Unknown artist", album: song.album };
+  });
+  // The old title and artist fade out over 120 ms on top of the new ones.
+  const [oldText, setOldText] = useState<{ key: string; title: string; artist: string; album?: string } | null>(null);
+  useEffect(() => {
+    const t = change.current.text;
+    if (!song || !t) { setOldText(null); return; }
+    setOldText({ key: song.id, ...t });
+    const timer = window.setTimeout(() => setOldText(null), 130);
+    return () => window.clearTimeout(timer);
+  }, [song?.id]);
   const [lyricsSeen, setLyricsSeen] = useState(false);
   const [lyricsState, setLyricsState] = useState<{ status: "loading" | "ready" | "none" | "error" | "offline"; data: Lyrics | null }>(
     { status: "none", data: null },
@@ -1536,20 +1575,34 @@ export function NowPlaying({
               onPointerUp={coverUp}
               onPointerCancel={coverUp}
             >
-              {coverSrc ? (
-                <CoverImg key={coverSrc} className={styles.cover} src={coverSrc} />
-              ) : (
-                <VinylArt seed={song.id} className={styles.cover} />
-              )}
+              <CoverStack
+                ref={coverStack}
+                songId={song.id}
+                art={art(song)!}
+                dir={change.current.dir}
+                mode={change.current.mode}
+                next={art(nextSong)}
+                prev={art(prevSong)}
+                className={styles.cover}
+              />
             </div>
           </div>
         </div>
 
         <div className={styles.songRow}>
           <div className={styles.songInfo}>
-            <h2 className={styles.title}>{song.title}</h2>
-            <p className={styles.artist}>{song.artist ?? "Unknown artist"}</p>
-            {song.album && <p className={styles.album}>{song.album}</p>}
+            <div key={song.id} className={`${styles.songText} ${change.current.mode === "none" ? "" : styles.textIn}`}>
+              <h2 className={styles.title}>{song.title}</h2>
+              <p className={styles.artist}>{song.artist ?? "Unknown artist"}</p>
+              {song.album && <p className={styles.album}>{song.album}</p>}
+            </div>
+            {oldText && (
+              <div key={`old-${oldText.key}`} className={`${styles.songText} ${styles.textOut}`} aria-hidden="true">
+                <h2 className={styles.title}>{oldText.title}</h2>
+                <p className={styles.artist}>{oldText.artist}</p>
+                {oldText.album && <p className={styles.album}>{oldText.album}</p>}
+              </div>
+            )}
           </div>
           <button
             className={`${styles.lyricsBtn} ${lyricsOpen ? styles.lyricsBtnOn : ""}`}
