@@ -25,7 +25,8 @@ export function toNativeItem(
     artist: song.artist ?? "",
     album: song.album ?? "",
     url: absolute(streamUrl(creds, song.id, transcode)),
-    cacheKey: transcode ? `tc:${song.id}|${transcode.format}|${transcode.maxBitRate}` : `orig:${song.id}`,
+    // tc2: copies cached under "tc:" may hold a guessed length; the new prefix ignores them.
+    cacheKey: transcode ? `tc2:${song.id}|${transcode.format}|${transcode.maxBitRate}` : `orig:${song.id}`,
     prefetch: transcode !== null && !downloaded,
     gainDb: loudnessTrimDb(lufs, song.replayGain),
     artUrl: song.coverArt ? absolute(coverArtUrl(creds, song.coverArt, "512")) : null,
