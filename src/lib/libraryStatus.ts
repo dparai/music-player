@@ -36,3 +36,32 @@ export function preparingLabel(n: number): string | null {
   if (n <= 0) return null;
   return n === 1 ? "1 new song getting ready" : `${n} new songs getting ready`;
 }
+
+// The notice (stuck songs, failed plays) shows once per app open; Dismiss hides it until the next open.
+export function shouldShowNotice(o: { status: LibraryStatus | null; dismissedAt: number | null; openedAt: number }): boolean {
+  const s = o.status;
+  if (!s || (s.stuck.length === 0 && s.play_failures.length === 0)) return false;
+  return o.dismissedAt === null || o.dismissedAt < o.openedAt;
+}
+
+// An "open" is a page load, or coming back after more than 30 minutes away.
+export const REOPEN_AFTER_MS = 30 * 60_000;
+
+export function nextOpenedAt(prev: number, hiddenForMs: number, now: number): number {
+  return hiddenForMs > REOPEN_AFTER_MS ? now : prev;
+}
+
+const STAGE_WORDS: Record<string, string> = {
+  waiting: "waiting its turn",
+  analysing: "stuck while analysing",
+  "play-check": "stuck in the play check",
+  covers: "stuck fetching covers",
+  failed: "it failed",
+};
+
+// "Waiting 3 days · the file is damaged". `nowS` in unix seconds.
+export function stuckLine(s: StuckSong, nowS: number): string {
+  const days = Math.floor((nowS - s.since) / 86400);
+  const waited = days < 1 ? "Waiting less than a day" : `Waiting ${days} ${days === 1 ? "day" : "days"}`;
+  return `${waited} · ${s.error ?? STAGE_WORDS[s.stage] ?? s.stage}`;
+}

@@ -5,8 +5,8 @@ import { getAllSongs, fetchAnalysis, lookupAnalysis, coverArtUrl } from "@/lib/s
 import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
 import type { AutoMixTrack } from "@/lib/automix";
-import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus } from "@/lib/automix";
-import { visibleSongs, type LibraryStatus } from "@/lib/libraryStatus";
+import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus, retrySong } from "@/lib/automix";
+import { visibleSongs, shouldShowNotice, nextOpenedAt, type LibraryStatus } from "@/lib/libraryStatus";
 import {
   saveCredentials, loadCredentials, clearCredentials,
   saveLastPlayed, loadLastPlayed,
@@ -47,6 +47,9 @@ export function App() {
   const [creds, setCreds] = useState<SubsonicCredentials | null>(loadCredentials);
   const [allSongs, setSongs] = useState<SubsonicSong[]>([]);
   const [libStatus, setLibStatus] = useState<LibraryStatus | null>(null);
+  // The Library notice shows once per open: a page load, or a return after 30 min away.
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   // Saved songs play with no internet; everything else needs it. Offline, the
   // library, the play order and shuffle only know the saved ones.
   const saved = useSyncExternalStore(subscribeDownloads, downloadsVersion);
@@ -233,6 +236,33 @@ export function App() {
   useEffect(() => {
     if (currentSong) saveLastPlayed(currentSong.id);
   }, [currentSong]);
+
+  // Coming back after 30 minutes away is a new open: fetch the status again and show the notice anew.
+  const refreshStatus = useCallback(() => {
+    if (!creds) return Promise.resolve();
+    return getLibraryStatus().then((st) => { saveLibraryStatus(creds, st); setLibStatus(st); }, () => {});
+  }, [creds]);
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (!hiddenAt) return;
+      const now = Date.now();
+      setOpenedAt((prev) => {
+        const next = nextOpenedAt(prev, now - hiddenAt, now);
+        if (next !== prev) void refreshStatus();
+        return next;
+      });
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [refreshStatus]);
+  const handleRetrySong = useCallback(async (id: string) => {
+    await retrySong(id).catch(() => {});
+    await refreshStatus();
+  }, [refreshStatus]);
+  const handleDismissNotice = useCallback(() => setDismissedAt(Date.now()), []);
+  const showNotice = shouldShowNotice({ status: libStatus, dismissedAt, openedAt });
 
   useEffect(() => {
     saveView(view);
@@ -435,6 +465,9 @@ export function App() {
                 onPlay={stablePlay}
                 onPlayNext={stablePlayNext}
                 status={libStatus}
+                showNotice={showNotice}
+                onDismissNotice={handleDismissNotice}
+                onRetrySong={handleRetrySong}
               />
             </div>
           </>
