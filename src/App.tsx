@@ -359,7 +359,8 @@ export function App() {
     const root = document.documentElement;
     root.dataset.morph = "1";
     const t = document.startViewTransition(() => flushSync(apply));
-    void t.finished.finally(() => { delete root.dataset.morph; });
+    const clear = () => { delete root.dataset.morph; };
+    t.finished.then(clear, clear);
   }, []);
 
   const openLibrary = useCallback((also?: () => void) => changeView("library", also), [changeView]);
