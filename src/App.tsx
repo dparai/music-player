@@ -5,12 +5,13 @@ import { getAllSongs, fetchAnalysis, lookupAnalysis, coverArtUrl } from "@/lib/s
 import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
 import type { AutoMixTrack } from "@/lib/automix";
-import { getAutoMixTracks, findAutoMixTrack } from "@/lib/automix";
+import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus } from "@/lib/automix";
+import { visibleSongs, type LibraryStatus } from "@/lib/libraryStatus";
 import {
   saveCredentials, loadCredentials, clearCredentials,
   saveLastPlayed, loadLastPlayed,
   saveView, loadView,
-  saveSongsCache, loadSongsCache,
+  saveSongsCache, loadSongsCache, saveLibraryStatus, loadLibraryStatus,
   saveSetting, loadSetting,
 } from "@/lib/storage";
 import { Login } from "@/components/Login";
@@ -45,6 +46,7 @@ const MemoLibrary = memo(Library);
 export function App() {
   const [creds, setCreds] = useState<SubsonicCredentials | null>(loadCredentials);
   const [allSongs, setSongs] = useState<SubsonicSong[]>([]);
+  const [libStatus, setLibStatus] = useState<LibraryStatus | null>(null);
   // Saved songs play with no internet; everything else needs it. Offline, the
   // library, the play order and shuffle only know the saved ones.
   const saved = useSyncExternalStore(subscribeDownloads, downloadsVersion);
@@ -209,10 +211,21 @@ export function App() {
         setCurrentSongId(s[0]!.id);
       }
     };
+    // Songs the server hasn't finished preparing stay hidden (lib/libraryStatus.ts). The saved status
+    // filters the saved list; with no answer from the server, every song shows.
+    const savedStatus = loadLibraryStatus(creds);
+    setLibStatus(savedStatus);
     const cached = loadSongsCache(creds);
-    if (cached?.length) { show(cached); setLoading(false); }
-    getAllSongs(creds)
-      .then((s) => { saveSongsCache(creds, s); show(s); void pruneDownloads(new Set(s.map((x) => x.id))); })
+    if (cached?.length) { show(visibleSongs(cached, savedStatus)); setLoading(false); }
+    const status = getLibraryStatus().then((st) => { saveLibraryStatus(creds, st); return st; },
+      () => (navigator.onLine ? null : savedStatus));
+    Promise.all([getAllSongs(creds), status])
+      .then(([s, st]) => {
+        setLibStatus(st);
+        saveSongsCache(creds, s);
+        show(visibleSongs(s, st));
+        void pruneDownloads(new Set(s.map((x) => x.id)));
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [creds]);
@@ -421,6 +434,7 @@ export function App() {
                 currentSongId={currentSong?.id ?? null}
                 onPlay={stablePlay}
                 onPlayNext={stablePlayNext}
+                status={libStatus}
               />
             </div>
           </>

@@ -360,6 +360,32 @@
 }
 
 /* Downloads */
+/* "2 new songs getting ready": the server is still preparing songs from Drive. */
+.preparing {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 20px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text-dim);
+  flex-shrink: 0;
+}
+
+.preparingDot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: preparingPulse 1.4s ease-in-out infinite;
+}
+
+@keyframes preparingPulse { 50% { opacity: 0.3; } }
+
+@media (prefers-reduced-motion: reduce) { .preparingDot { animation: none; } }
+
 .countRow {
   display: flex;
   align-items: center;
