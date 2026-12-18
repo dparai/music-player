@@ -6,7 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from readiness import (  # noqa: E402
     failures, hidden_ids, init_songs, mark_ready, migrate_existing, preparing_count, record_failure,
-    reset_for_retry, seen, set_stage, stuck,
+    reset_for_retry, seen, set_stage, stuck, waiting_paths,
 )
 
 T = {"/s": ("S", "Slow", "Artist"), "/f": ("F", "Broken", "Artist"), "/a": ("A", "Old", "Artist")}
@@ -110,6 +110,14 @@ class ReadinessTest(unittest.TestCase):
         self.assertEqual(len(stuck(self.c, 80 * 3600, T)), 1)
         reset_for_retry(self.c, "/s", now=80 * 3600)
         self.assertEqual(stuck(self.c, 81 * 3600, T), [])
+
+    def test_waiting_paths_lists_reset_songs(self):
+        seen(self.c, {"/a", "/f"}, 0)
+        mark_ready(self.c, "/a", 0)
+        set_stage(self.c, "/f", "failed", "x")
+        self.assertEqual(waiting_paths(self.c), [])
+        reset_for_retry(self.c, "/f", now=10)
+        self.assertEqual(waiting_paths(self.c), ["/f"])
 
     def test_failure_counted_once_per_hour(self):
         self.assertTrue(record_failure(self.c, "A", "416", 0))

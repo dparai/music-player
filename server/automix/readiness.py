@@ -66,6 +66,11 @@ def set_stage(conn: sqlite3.Connection, path: str, stage: str, error: str | None
     conn.commit()
 
 
+def waiting_paths(conn: sqlite3.Connection) -> list[str]:
+    """Never-ready songs waiting for their turn (new, or reset by Retry now)."""
+    return [r[0] for r in conn.execute("SELECT path FROM songs WHERE stage = 'waiting' AND ready_at IS NULL ORDER BY path")]
+
+
 def mark_ready(conn: sqlite3.Connection, path: str, now: float) -> None:
     conn.execute("UPDATE songs SET stage = 'ready', error = NULL, ready_at = COALESCE(ready_at, ?) WHERE path = ?",
                  (now, path))

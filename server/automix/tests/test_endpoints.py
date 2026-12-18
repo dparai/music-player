@@ -26,8 +26,34 @@ class EndpointTest(unittest.TestCase):
         main.navidrome_songs = lambda *a, **k: self.nav
         self.scans = 0
         main._start_scan = lambda: setattr(self, "scans", self.scans + 1)
+        # First run: the library as it is (old.flac only) becomes ready. Then new.flac arrives.
+        main._track_songs({str(self.music / "old.flac")}, {str(self.music / "old.flac")})
         main._track_songs(set(self.nav), {str(self.music / "old.flac")})
-        main._track_songs(set(self.nav), {str(self.music / "old.flac")})
+
+    def test_status_waits_for_the_first_scan(self):
+        main._songs_tracked = False
+        with self.assertRaises(main.HTTPException) as e:
+            main.library_status()
+        self.assertEqual(e.exception.status_code, 503)
+
+    def test_migration_keeps_every_listed_song_visible(self):
+        # A fresh library: nothing analysed yet ("done" empty), but both songs are visible today.
+        main.DB_PATH = Path(self.dir) / "b.db"
+        main.init_db()
+        main._track_songs(set(self.nav), set())
+        self.assertEqual(main.library_status()["hidden"], [])
+
+    def test_unsupported_or_missing_files_are_not_hidden(self):
+        self.nav[str(self.music / "x.aac")] = ("X", "Aac", "C")
+        (self.music / "x.aac").write_bytes(b"x")
+        self.nav[str(self.music / "gone.flac")] = ("G", "Gone", "C")
+        s = main.library_status()
+        self.assertEqual(s["hidden"], ["N"])
+        self.assertEqual(s["preparing"], 1)
+
+    def test_empty_music_folder_does_not_wipe_the_table(self):
+        main._track_songs(set(), set())
+        self.assertEqual(main.library_status()["hidden"], ["N"])
 
     def test_library_status_hides_the_new_song(self):
         s = main.library_status()

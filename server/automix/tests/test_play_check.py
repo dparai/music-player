@@ -43,6 +43,11 @@ class PlayCheckTest(unittest.TestCase):
     def test_truncated_file_is_damaged(self):
         self.assertEqual(play_check(self.bad, CMDS), "the file is damaged")
 
+    def test_harmless_decoder_messages_still_pass(self):
+        noisy = os.path.join(self.dir, "noisy.flac")
+        Path(noisy).write_bytes(Path(self.good).read_bytes() + b"\x00junk-at-the-end" * 64)
+        self.assertIsNone(play_check(noisy, CMDS))
+
     def test_reads_commands_from_navidrome_db(self):
         cmds = transcode_commands(self.db)
         self.assertIn("libopus", cmds["opus"])

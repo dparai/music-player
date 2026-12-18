@@ -256,12 +256,21 @@ def _with_db(fn):
         finally:
             conn.close()
 
+_songs_tracked = False  # library-status answers 503 until the first scan has listed the files
+
 def _track_songs(on_disk: set[str], done: set[str]) -> None:
+    global _songs_tracked
+    if not on_disk:
+        return  # /srv/music empty or unmounted: never take that as "every song is gone"
     now = time.time()
+    # First run only: every song visible today stays visible, analysed or not.
+    listed = {os.path.normpath(p) for p in navidrome_songs()}
+    today = done | {p for p in on_disk if os.path.normpath(p) in listed}
     def go(conn):
         readiness.seen(conn, on_disk, now)
-        readiness.migrate_existing(conn, done, now)
+        readiness.migrate_existing(conn, today, now)
     _with_db(go)
+    _songs_tracked = True
 
 def _is_ready(path: str) -> bool:
     return _with_db(lambda c: readiness.is_ready(c, path))
@@ -334,6 +343,15 @@ def _scan():
             queue = fresh + [p for p in queue if p in on_disk]
             if fresh:
                 print(f"Rescan: {len(fresh)} new tracks moved to the front.", flush=True)
+            # Songs reset by Retry now: analysed ones only need the play check, the rest go first.
+            for p in _with_db(readiness.waiting_paths):
+                if p not in on_disk or p in queue:
+                    continue
+                if p in done:
+                    _finish(p, recheck=True)
+                else:
+                    failed.discard(p)
+                    queue.insert(0, p)
         elif time.monotonic() - last_link > LINK_EVERY:
             with _db_lock:
                 conn = get_db()
@@ -349,7 +367,8 @@ def _scan():
             _analyse_one(path)
         except Exception as e:
             failed.add(path)
-            _set_stage(path, "failed", "the analysis failed")
+            # A song already in the library (a Demucs retry, a new analysis version) stays as it is.
+            _set_stage(path, "ready" if _is_ready(path) else "failed", None if _is_ready(path) else "the analysis failed")
             print(f"  FAILED: {e}", flush=True)
             continue
         # A Demucs retry of a song that is already ready changes only its vocals: no new play check.
@@ -497,8 +516,13 @@ def _remember_auth(request: Request | None) -> None:
 
 @app.get("/automix/library-status", dependencies=[Depends(require_user)])
 def library_status(request: Request = None):  # type: ignore[assignment]
+    if not _songs_tracked:
+        raise HTTPException(503, "library not scanned yet")
     _remember_auth(request)
-    songs = navidrome_songs()
+    # Only files AutoMix can prepare: other formats, and files Navidrome still lists after a
+    # deletion, are never hidden (nothing would ever make them ready).
+    songs = {p: v for p, v in navidrome_songs().items()
+             if Path(p).suffix.lower() in SUPPORTED_EXTENSIONS and os.path.exists(p)}
     ids = {p: v[0] for p, v in songs.items()}
     by_id = {v[0]: v for v in songs.values()}
     now = time.time()
