@@ -6,7 +6,7 @@ import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
 import type { AutoMixTrack } from "@/lib/automix";
 import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus, retrySong, reportPlayFailure } from "@/lib/automix";
-import { visibleSongs, shouldShowNotice, nextOpenedAt, type LibraryStatus } from "@/lib/libraryStatus";
+import { visibleSongs, shouldShowNotice, nextOpenedAt, dropStuck, type LibraryStatus } from "@/lib/libraryStatus";
 import {
   saveCredentials, loadCredentials, clearCredentials,
   saveLastPlayed, loadLastPlayed,
@@ -249,7 +249,13 @@ export function App() {
   const refreshStatus = useCallback(() => {
     if (!creds) return Promise.resolve();
     reportNativeFailures();
-    return getLibraryStatus().then((st) => { saveLibraryStatus(creds, st); setLibStatus(st); }, () => {});
+    // Songs that became ready while the app stayed open appear now, not only after a restart.
+    return Promise.all([getLibraryStatus(), getAllSongs(creds)]).then(([st, s]) => {
+      saveLibraryStatus(creds, st);
+      saveSongsCache(creds, s);
+      setLibStatus(st);
+      setSongs(visibleSongs(s, st));
+    }, () => {});
   }, [creds, reportNativeFailures]);
   useEffect(() => {
     let hiddenAt = 0;
@@ -267,8 +273,9 @@ export function App() {
     return () => document.removeEventListener("visibilitychange", onVis);
   }, [refreshStatus]);
   const handleRetrySong = useCallback(async (id: string) => {
-    await retrySong(id).catch(() => {});
-    await refreshStatus();
+    const r = await retrySong(id).catch(() => null);
+    if (r?.status === "gone") setLibStatus((st) => dropStuck(st, id));
+    else await refreshStatus();
   }, [refreshStatus]);
   const handleDismissNotice = useCallback(() => setDismissedAt(Date.now()), []);
   const showNotice = shouldShowNotice({ status: libStatus, dismissedAt, openedAt });

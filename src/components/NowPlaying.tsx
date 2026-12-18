@@ -22,6 +22,7 @@ import {
 } from "@/lib/dj";
 import type { AutoMixTrack, AutoMixTrackDetail } from "@/lib/automix";
 import { findAutoMixTrack, getAutoMixTrack, reportPlayFailure } from "@/lib/automix";
+import { shouldReportWebError } from "@/lib/playFailure";
 import { PlayIcon, PauseIcon, PrevIcon, NextIcon, ShuffleIcon, MixIcon, NoteIcon, LyricsIcon, SpinnerIcon } from "./icons";
 import { LyricsView } from "./LyricsView";
 import { fetchLyrics, type Lyrics } from "@/lib/lyrics";
@@ -240,6 +241,14 @@ export function NowPlaying({
     const fast = d.dy / Math.max(1, performance.now() - d.t) > 0.6; // px per ms: a flick
     if (d.dy > 90 || (fast && d.dy > 30)) onOpenLibrary?.(() => resetCover(false));
     else resetCover(true);
+  };
+  // The system took the touch (a scroll, a gesture): never change songs or views, just settle back.
+  const coverCancel = () => {
+    const d = coverDrag.current;
+    if (!d.on) return;
+    d.on = false;
+    if (d.kind === "sideways") coverStack.current?.release(false, d.dx < 0 ? 1 : -1);
+    else if (d.kind === "down") resetCover(true);
   };
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
@@ -1352,6 +1361,7 @@ export function NowPlaying({
   // between them must not reach the OS as "paused".
   const handoffRef = useRef(false);
 
+  const visibleSince = useRef(Date.now()); // the page last came into view (page load counts)
   // Record what the audio elements and the page do, for the #debug panel.
   useEffect(() => {
     const els = [audioARef.current, audioBRef.current];
@@ -1372,10 +1382,9 @@ export function NowPlaying({
         const h = () => {
           diag(`audio ${n}`, n === "error" ? { ...info(a, i), code: a.error?.code, msg: a.error?.message } : info(a, i));
           // A song that won't play is reported to the server, which tells the user (Library notice).
-          // Network errors count only while online: a dead spot is not the song's fault.
           const code = a.error?.code;
           const id = a.src.match(/[?&]id=([^&]+)/)?.[1];
-          if (n === "error" && id && code && (code !== 2 || navigator.onLine)) {
+          if (n === "error" && id && shouldReportWebError({ code, online: navigator.onLine, msSinceVisible: Date.now() - visibleSince.current })) {
             reportPlayFailure(decodeURIComponent(id), `web: media error ${code}`);
           }
         };
@@ -1383,7 +1392,10 @@ export function NowPlaying({
         cleanups.push(() => a.removeEventListener(n, h));
       }
     });
-    const vis = () => diag("page " + document.visibilityState, { ctx: audioCtxRef.current?.state ?? null });
+    const vis = () => {
+      if (!document.hidden) visibleSince.current = Date.now();
+      diag("page " + document.visibilityState, { ctx: audioCtxRef.current?.state ?? null });
+    };
     document.addEventListener("visibilitychange", vis);
     diag("player mounted", { ua: navigator.userAgent, hidden: document.hidden });
     return () => {
@@ -1610,7 +1622,7 @@ export function NowPlaying({
               onPointerDown={coverDown}
               onPointerMove={coverMove}
               onPointerUp={coverUp}
-              onPointerCancel={coverUp}
+              onPointerCancel={coverCancel}
             >
               <CoverStack
                 ref={coverStack}

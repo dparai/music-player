@@ -137,10 +137,7 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(state: Int) {
             // The player a song is coming in on is "secondary" until the mix finishes: log it too.
             Log.i(TAG, "state=$state playWhenReady=${player.playWhenReady} id=${player.currentMediaItem?.mediaId}${if (isPrimary(player)) "" else " (next)"}")
-            if (state == Player.STATE_READY && isPrimary(player)) {
-                retries = 0; skips = 0; stalls = 0
-                player.currentMediaItem?.mediaId?.let { retry416.reset(it) }
-            }
+            if (state == Player.STATE_READY && isPrimary(player)) { retries = 0; skips = 0; stalls = 0 }
         }
 
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -153,6 +150,9 @@ class PlaybackService : MediaSessionService() {
             if (!isPrimary(player)) return
             Log.i(TAG, "transition id=${item?.mediaId} reason=$reason index=${player.currentMediaItemIndex}/${player.mediaItemCount}")
             retries = 0
+            // A song gets one "drop the copy and reload" per time it comes up (not per READY: a bad
+            // length can reach READY and fail again, which would loop for ever).
+            item?.mediaId?.let { retry416.reset(it) }
             // A skip, a new queue or a song that ended by itself while a mix was loading: the mix no longer fits.
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) crossfader.primaryChangedUnderneath()
             schedulePrefetch(player)

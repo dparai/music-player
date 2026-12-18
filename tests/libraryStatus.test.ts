@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { visibleSongs, preparingLabel, shouldShowNotice, nextOpenedAt, stuckLine, type LibraryStatus } from "../src/lib/libraryStatus.ts";
+import { visibleSongs, preparingLabel, shouldShowNotice, nextOpenedAt, stuckLine, dropStuck, type LibraryStatus } from "../src/lib/libraryStatus.ts";
 import { saveLibraryStatus, loadLibraryStatus } from "../src/lib/storage.ts";
 
 const store = new Map<string, string>();
@@ -55,4 +55,10 @@ test("a stuck song is described in plain words", () => {
   assert.equal(stuckLine(stuckSong, 3 * 86400), "Waiting 3 days · the file is damaged");
   assert.equal(stuckLine({ ...stuckSong, error: null, stage: "analysing" }, 4 * 86400 + 10), "Waiting 4 days · stuck while analysing");
   assert.equal(stuckLine({ ...stuckSong, since: 0 }, 3600), "Waiting less than a day · the file is damaged");
+});
+
+test("a song the server says is gone leaves the notice at once", () => {
+  const s: LibraryStatus = { hidden: ["n"], preparing: 0, stuck: [stuckSong], play_failures: [] };
+  assert.deepEqual(dropStuck(s, "n")?.stuck, []);
+  assert.equal(dropStuck(null, "n"), null);
 });

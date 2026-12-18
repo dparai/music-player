@@ -75,7 +75,7 @@ export const CoverStack = forwardRef<CoverStackHandle, {
       swiped.current = null;
       const anims = running.current;
       void Promise.allSettled(anims.map((x) => x.finished)).then(() => {
-        if (shown.current !== songId) return;
+        if (shown.current !== songId) return; // a newer change already reset the stack
         running.current = [];
         setPeek(null);
         setLayers([{ id: songId, art }]);
@@ -83,6 +83,11 @@ export const CoverStack = forwardRef<CoverStackHandle, {
       return;
     }
     stopRunning();
+    // A neighbour card left by a swipe, or a card still held aside waiting for its image: bring
+    // everything back to rest so no card is stuck, invisible, or blank.
+    swiped.current = null;
+    setPeek(null);
+    els.current.forEach((el) => { el.style.transform = ""; });
     if (mode === "none" || dir === 0) {
       pending.current = null;
       setLayers([{ id: songId, art }]);
@@ -103,6 +108,9 @@ export const CoverStack = forwardRef<CoverStackHandle, {
     if (!outEl || !inEl) return;
     const w = width();
     const d = p.dir === -1 ? -1 : 1;
+    // A card can be reused (Next then Previous): clear the end state of any earlier animation first,
+    // or the card would keep the "slid out, invisible" look of the last one.
+    for (const el of [inEl, outEl]) for (const a of el.getAnimations()) a.cancel();
     // When the incoming card lands: drop the old card, and take the finished animation off the new
     // one (it ends where the card rests anyway). Uses the `finished` promise, not the `finish` event,
     // which only fires when a frame is drawn.

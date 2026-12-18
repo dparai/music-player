@@ -65,3 +65,8 @@ export function stuckLine(s: StuckSong, nowS: number): string {
   const waited = days < 1 ? "Waiting less than a day" : `Waiting ${days} ${days === 1 ? "day" : "days"}`;
   return `${waited} · ${s.error ?? STAGE_WORDS[s.stage] ?? s.stage}`;
 }
+
+// Retry found the file deleted: drop it from the notice now (the server forgets it at its next scan).
+export function dropStuck(status: LibraryStatus | null, id: string): LibraryStatus | null {
+  return status && { ...status, stuck: status.stuck.filter((s) => s.id !== id) };
+}
