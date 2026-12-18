@@ -119,6 +119,12 @@ object BrookMedia {
         java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     }
 
+    // Songs that were skipped because they would not play (read by the web UI: takeFailures).
+    val failures: FailureLog by lazy {
+        val prefs = appContext.getSharedPreferences("failures", Context.MODE_PRIVATE)
+        FailureLog({ prefs.getString("log", null) }, { prefs.edit().putString("log", it).apply() })
+    }
+
     // Forget the phone's copy of a streamed song (for example one stored with a wrong length).
     fun dropCached(key: String) {
         try { streamCache.removeResource(key) } catch (e: Exception) { Log.w("BrookPlayer", "dropCached $key: ${e.message}") }

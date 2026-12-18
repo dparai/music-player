@@ -236,6 +236,16 @@ class BrookPlayerPlugin : Plugin() {
         }
     }
 
+    // Songs skipped because they would not play, since the last call (the list is cleared).
+    @PluginMethod
+    fun takeFailures(call: PluginCall) {
+        val arr = JSArray()
+        for (f in BrookMedia.failures.take()) {
+            arr.put(JSObject().apply { put("id", f.id); put("why", f.why); put("at", f.at) })
+        }
+        call.resolve(JSObject().apply { put("items", arr) })
+    }
+
     @PluginMethod
     fun getDownloads(call: PluginCall) {
         main.post { call.resolve(downloadsObject()) }

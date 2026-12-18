@@ -327,6 +327,8 @@ class PlaybackService : MediaSessionService() {
     private fun skipSong(player: ExoPlayer, why: String) {
         retries = 0
         skips++
+        // Kept for the web UI, which reports it to the server so the user hears about it.
+        player.currentMediaItem?.mediaId?.let { BrookMedia.failures.add(it, "android: $why", System.currentTimeMillis() / 1000) }
         if (!player.hasNextMediaItem() || skips > player.mediaItemCount) {
             Log.w(TAG, "nothing else to try after $skips failed songs ($why): pausing")
             player.pause()

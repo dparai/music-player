@@ -93,6 +93,8 @@ export interface BrookPlayerPlugin {
   next(): Promise<void>;
   previous(): Promise<void>;
   getState(): Promise<NativeState>;
+  // Songs the player skipped because they would not play, since the last call (then cleared).
+  takeFailures(): Promise<{ items: { id: string; why: string; at: number }[] }>;
   // The equaliser (10 band gains in dB), the preamp that keeps boosts from clipping, and volume normalizing.
   setSound(o: { gains: number[]; preampDb: number; normalize: boolean }): Promise<void>;
   // Crossfade on/off and the plain-fade length; plans are the smart mixes for upcoming pairs (replaced as a set).

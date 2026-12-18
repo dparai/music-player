@@ -5,7 +5,7 @@ import { getAllSongs, fetchAnalysis, lookupAnalysis, coverArtUrl } from "@/lib/s
 import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
 import type { AutoMixTrack } from "@/lib/automix";
-import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus, retrySong } from "@/lib/automix";
+import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus, retrySong, reportPlayFailure } from "@/lib/automix";
 import { visibleSongs, shouldShowNotice, nextOpenedAt, type LibraryStatus } from "@/lib/libraryStatus";
 import {
   saveCredentials, loadCredentials, clearCredentials,
@@ -22,7 +22,7 @@ import { NowPlaying } from "@/components/NowPlaying";
 import { AHEAD_COUNT } from "@/lib/ahead";
 import { upcomingSongs } from "@/lib/queue";
 import { NATIVE_QUEUE_AFTER } from "@/lib/nativeQueue";
-import { isNativeApp } from "@/lib/native";
+import { isNativeApp, BrookPlayer } from "@/lib/native";
 import { DiagGate } from "@/components/DiagPanel";
 import { loadDownloads, isDownloaded, subscribeDownloads, downloadsVersion, downloadSongs, downloadsSupported, pruneDownloads } from "@/lib/downloads";
 import { MiniPlayer } from "@/components/MiniPlayer";
@@ -238,10 +238,19 @@ export function App() {
   }, [currentSong]);
 
   // Coming back after 30 minutes away is a new open: fetch the status again and show the notice anew.
+  // The phone app keeps songs it had to skip (even while locked); pass them on at each open.
+  const reportNativeFailures = useCallback(() => {
+    if (!isNativeApp()) return;
+    BrookPlayer.takeFailures()
+      .then(({ items }) => items.forEach((f) => reportPlayFailure(f.id, f.why)))
+      .catch(() => {});
+  }, []);
+  useEffect(() => { if (creds) reportNativeFailures(); }, [creds, reportNativeFailures]);
   const refreshStatus = useCallback(() => {
     if (!creds) return Promise.resolve();
+    reportNativeFailures();
     return getLibraryStatus().then((st) => { saveLibraryStatus(creds, st); setLibStatus(st); }, () => {});
-  }, [creds]);
+  }, [creds, reportNativeFailures]);
   useEffect(() => {
     let hiddenAt = 0;
     const onVis = () => {

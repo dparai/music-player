@@ -21,7 +21,7 @@ import {
   downbeatAtOrBefore, phaseError, chooseTransition,
 } from "@/lib/dj";
 import type { AutoMixTrack, AutoMixTrackDetail } from "@/lib/automix";
-import { findAutoMixTrack, getAutoMixTrack } from "@/lib/automix";
+import { findAutoMixTrack, getAutoMixTrack, reportPlayFailure } from "@/lib/automix";
 import { PlayIcon, PauseIcon, PrevIcon, NextIcon, ShuffleIcon, MixIcon, NoteIcon, LyricsIcon, SpinnerIcon } from "./icons";
 import { LyricsView } from "./LyricsView";
 import { fetchLyrics, type Lyrics } from "@/lib/lyrics";
@@ -1369,7 +1369,16 @@ export function NowPlaying({
     els.forEach((a, i) => {
       if (!a) return;
       for (const n of names) {
-        const h = () => diag(`audio ${n}`, n === "error" ? { ...info(a, i), code: a.error?.code, msg: a.error?.message } : info(a, i));
+        const h = () => {
+          diag(`audio ${n}`, n === "error" ? { ...info(a, i), code: a.error?.code, msg: a.error?.message } : info(a, i));
+          // A song that won't play is reported to the server, which tells the user (Library notice).
+          // Network errors count only while online: a dead spot is not the song's fault.
+          const code = a.error?.code;
+          const id = a.src.match(/[?&]id=([^&]+)/)?.[1];
+          if (n === "error" && id && code && (code !== 2 || navigator.onLine)) {
+            reportPlayFailure(decodeURIComponent(id), `web: media error ${code}`);
+          }
+        };
         a.addEventListener(n, h);
         cleanups.push(() => a.removeEventListener(n, h));
       }
