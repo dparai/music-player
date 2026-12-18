@@ -9,12 +9,13 @@ import threading
 import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analysis_v2 import ANALYSIS_VERSION, MAX_DEMUCS_ATTEMPTS, analyze_track as analyze_v2, demucs_available  # noqa: E402
-from auth import require_user  # noqa: E402
+from auth import NAVIDROME, require_user, subsonic_user_ok  # noqa: E402
+from cover_cache import CoverCache, clean_params as clean_cover_params, navidrome_fetcher, warm as cover_warm  # noqa: E402
 from navidrome_ids import navidrome_ids, navidrome_titles  # noqa: E402
 from cleanup import prune_lyrics_cache  # noqa: E402
 from lrclib import lookup_any as lrclib_lookup  # noqa: E402
@@ -350,6 +351,54 @@ def lyrics(artist: str = "", title: str = "", album: str = "", duration: float =
         return {"status": status, "lrc": res["lrc"] if res else None, "synced": bool(res and res["synced"])}
     finally:
         conn.close()
+
+# --- Cover art: served from Redis, filled from Navidrome (Caddy routes /rest/getCoverArt here) ---
+try:
+    import redis as _redis
+    _redis_client = _redis.Redis.from_url(os.environ.get("AUTOMIX_REDIS", "redis://127.0.0.1:6379/0"),
+                                          socket_timeout=0.5, socket_connect_timeout=0.5)
+except Exception:  # no redis package: covers pass straight through to Navidrome
+    _redis_client = None
+_cover_cache = CoverCache(_redis_client)
+_cover_warm_started = False
+
+def _warm_once(auth: dict) -> None:
+    global _cover_warm_started
+    if _cover_warm_started:
+        return
+    _cover_warm_started = True
+    def run():
+        try:
+            print("cover warm:", cover_warm(_cover_cache, NAVIDROME, auth), flush=True)
+        except Exception as e:
+            print("cover warm failed:", e, flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+@app.get("/rest/getCoverArt")
+def get_cover_art(request: Request, id: str = "", size: str | None = None, if_none_match: str | None = Header(None)):
+    q = request.query_params
+    auth = {k: q.get(k, "") for k in ("u", "t", "s")}
+    if not all(auth.values()):
+        raise HTTPException(401, "missing credentials")
+    if not subsonic_user_ok(auth["u"], auth["t"], auth["s"]):
+        raise HTTPException(401, "invalid Subsonic credentials")
+    clean = clean_cover_params(id, size)
+    if clean is None:
+        raise HTTPException(400, "bad cover id or size")
+    cover_id, size = clean
+    etag = f'"{cover_id}-{size or "orig"}"'  # the id already encodes the image's version
+    headers = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag}
+    if if_none_match == etag:
+        return Response(status_code=304, headers=headers)
+    try:
+        got = _cover_cache.get(cover_id, size, navidrome_fetcher(NAVIDROME, auth))  # fetches as this caller
+    except Exception:
+        raise HTTPException(502, "Navidrome unavailable")
+    if got is None:
+        raise HTTPException(404, "no such cover")
+    body, ctype, hit = got
+    _warm_once(auth)
+    return Response(content=body, media_type=ctype, headers={**headers, "X-Cover-Cache": "hit" if hit else "miss"})
 
 @app.post("/automix/rescan", dependencies=[Depends(require_user)])
 def rescan():

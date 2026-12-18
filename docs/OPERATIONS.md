@@ -82,6 +82,21 @@ ffmpeg -i %s -ss %t -map 0:a:0 -b:a %bk -v 0 -af aresample=resampler=soxr:precis
   Navidrome's cache keeps the old command's output until it is evicted (the key does not include the command).
 - The MP3 row (Safari before 18.4) is unchanged: LAME takes 44.1 and 48 kHz as they are.
 
+## Cover art in Redis
+
+`GET /rest/getCoverArt` is answered by AutoMix (`cover_cache.py`), not Navidrome. A hit comes from Redis memory; a miss is fetched from Navidrome with the caller's own credentials, stored (90 days) and served with `Cache-Control: immutable` plus an ETag. If Redis is down, covers are fetched from Navidrome each time. After the first request following a restart, a background pass fetches every song's cover at the sizes the app uses (64, 80, 96, 512).
+
+Setup (not yet applied unless noted in the deploy log):
+
+```
+sudo apt install redis-server
+# /etc/redis/redis.conf: bind 127.0.0.1 ::1, maxmemory 256mb, maxmemory-policy allkeys-lru, save ""
+sudo systemctl restart redis-server
+/opt/automix/venv/bin/pip install redis
+```
+
+Caddy: add this line **above** `handle /rest/*`: `handle /rest/getCoverArt { reverse_proxy 127.0.0.1:8000 }`. Then copy `server/automix/*.py` and `sudo systemctl restart automix`. Check with `curl -sI "<cover url>"`: `X-Cover-Cache: hit` on the second request. To undo, remove the Caddy line and reload.
+
 ## The nightly job (`server/automix/sync-music.sh`)
 
 1. `rclone sync "gdrive:My Music" /srv/music --max-delete 5`: Drive deletions are mirrored; a run that would delete more than 5 files stops, so a renamed, empty or unreachable Drive folder cannot wipe the library.
