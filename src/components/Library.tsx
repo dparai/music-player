@@ -2,6 +2,8 @@ import { memo, useState, useMemo, useCallback, useRef, useEffect, useSyncExterna
 import type { SubsonicSong, SubsonicCredentials } from "@/lib/subsonic";
 import { coverArtUrl } from "@/lib/subsonic";
 import { CoverImg } from "./CoverImg";
+import { VinylArt } from "./VinylArt";
+import { hasArt } from "@/lib/coverArt";
 import { SearchIcon, MoreIcon, LogoutIcon, NoteIcon, NextIcon, TrashIcon, CheckIcon } from "./icons";
 import {
   subscribeDownloads, downloadsVersion, isDownloaded, downloadState, cancelQueued,
@@ -105,7 +107,7 @@ const Row = memo(function Row({ song, top, badge, active, saved, dl, coverSrc, i
               <CoverImg className={styles.cover} src={coverSrc} loadedClass={styles.coverIn} />
             </span>
           ) : (
-            <div className={styles.coverPlaceholder}><NoteIcon size={20} /></div>
+            <span className={styles.coverBox}><VinylArt seed={song.id} className={styles.cover} /></span>
           )}
           <div className={styles.info}>
             <span className={styles.songTitle}>{song.title}</span>
@@ -353,7 +355,7 @@ export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNex
                   active={song.id === currentSongId}
                   saved={isDownloaded(song.id)}
                   dl={dl}
-                  coverSrc={song.coverArt ? coverArtUrl(creds, song.coverArt, "80") : null}
+                  coverSrc={hasArt(song.coverArt) ? coverArtUrl(creds, song.coverArt, "80") : null}
                   introDelay={intro && globalIndex < 14 ? globalIndex * 30 : null}
                   onPlay={playSong}
                   onMore={handleMore}

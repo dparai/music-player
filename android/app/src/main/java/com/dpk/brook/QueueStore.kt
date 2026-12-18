@@ -63,6 +63,7 @@ class QueueStore(context: Context) {
                     .setExtras(extras)
                 val art = o.optString("art")
                 if (art.isNotEmpty() && art != "null") meta.setArtworkUri(Uri.parse(art))
+                else runCatching { meta.setArtworkData(BrookMedia.vinylArt, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
                 val dur = o.optLong("dur")
                 if (dur > 0) meta.setDurationMs(dur)
                 val b = MediaItem.Builder()

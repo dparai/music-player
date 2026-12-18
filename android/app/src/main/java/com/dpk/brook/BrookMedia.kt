@@ -109,6 +109,16 @@ object BrookMedia {
         ready = true
     }
 
+    // The vinyl record (res/drawable/vinyl_art.xml) as PNG bytes: the lock-screen and notification art for
+    // songs without a cover. Drawn once, then kept.
+    val vinylArt: ByteArray by lazy {
+        val d = androidx.core.content.ContextCompat.getDrawable(appContext, R.drawable.vinyl_art)!!
+        val bmp = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, 512, 512)
+        d.draw(android.graphics.Canvas(bmp))
+        java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
     // Forget the phone's copy of a streamed song (for example one stored with a wrong length).
     fun dropCached(key: String) {
         try { streamCache.removeResource(key) } catch (e: Exception) { Log.w("BrookPlayer", "dropCached $key: ${e.message}") }

@@ -17,3 +17,9 @@ test("a transcoded stream URL carries no size estimate", () => {
 test("transcode cache keys use the tc2 prefix", () => {
   assert.match(toNativeItem(song, creds, "high", "opus").cacheKey, /^tc2:abc\|opus\|320$/);
 });
+
+test("a song without art sends no artwork URL to the native player", () => {
+  const noArt = { id: "x", title: "X", bitRate: 1000, duration: 100, coverArt: "al-x_0" } as never;
+  assert.equal(toNativeItem(noArt, creds, "high", "opus").artUrl, null);
+  assert.match(toNativeItem(song, creds, "high", "opus").artUrl ?? "", /getCoverArt/);
+});

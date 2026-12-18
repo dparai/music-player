@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import type { SubsonicCredentials, SubsonicSong, SongAnalysis } from "@/lib/subsonic";
+import { hasArt } from "@/lib/coverArt";
 import { getAllSongs, fetchAnalysis, lookupAnalysis, coverArtUrl } from "@/lib/subsonic";
 import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
@@ -231,7 +232,7 @@ export function App() {
   }, []);
 
   const accentStyle = useAlbumAccent(
-    creds && currentSong?.coverArt ? coverArtUrl(creds, currentSong.coverArt, "64") : null,
+    creds && currentSong && hasArt(currentSong.coverArt) ? coverArtUrl(creds, currentSong.coverArt, "64") : null,
   );
 
   // "Original" in the quality menu: save every song on the device. False if the user says no.

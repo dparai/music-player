@@ -345,6 +345,7 @@ class BrookPlayerPlugin : Plugin() {
         if (dur > 0) meta.setDurationMs(dur)
         val art = o.getString("artUrl")
         if (!art.isNullOrEmpty()) meta.setArtworkUri(Uri.parse(art))
+        else meta.setArtworkData(BrookMedia.vinylArt, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         // Whether the player should fetch this song ahead of time (the web UI says no for big originals).
         val extras = android.os.Bundle()
         extras.putBoolean("prefetch", o.optBoolean("prefetch", false))

@@ -4,6 +4,8 @@ import { streamUrl, coverArtUrl } from "@/lib/subsonic";
 import { CoverImg } from "./CoverImg";
 import { loadQuality, saveQuality, streamFormat, transcodeFor, type Quality } from "@/lib/quality";
 import { knownSeekable, whenSeekable } from "@/lib/streamReady";
+import { hasArt } from "@/lib/coverArt";
+import { VinylArt } from "./VinylArt";
 import { QualityMenu } from "./QualityMenu";
 import { SoundMenu } from "./SoundMenu";
 import {
@@ -548,7 +550,7 @@ export function NowPlaying({
       title: s.title,
       artist: s.artist ?? "Unknown",
       album: s.album ?? "Unknown",
-      artwork: s.coverArt
+      artwork: hasArt(s.coverArt)
         ? [{ src: coverArtUrl(creds, s.coverArt, "512"), sizes: "512x512", type: "image/jpeg" }]
         : [],
     });
@@ -1419,7 +1421,7 @@ export function NowPlaying({
   }
 
   const coverSrc = useMemo(
-    () => song?.coverArt ? coverArtUrl(creds, song.coverArt, "512") : null,
+    () => song && hasArt(song.coverArt) ? coverArtUrl(creds, song.coverArt, "512") : null,
     [song?.id, song?.coverArt, creds],
   );
 
@@ -1537,7 +1539,7 @@ export function NowPlaying({
               {coverSrc ? (
                 <CoverImg key={coverSrc} className={styles.cover} src={coverSrc} />
               ) : (
-                <div className={styles.coverPlaceholder}><NoteIcon size={64} /></div>
+                <VinylArt seed={song.id} className={styles.cover} />
               )}
             </div>
           </div>

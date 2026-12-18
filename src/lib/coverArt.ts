@@ -1,6 +1,6 @@
 // Navidrome gives a song with no embedded art a cover id that ends in "_0" (its update time is 0)
 // and answers it with a 300 KB placeholder at every size. Brook draws a vinyl record instead.
-export function hasArt(coverArt: string | undefined | null): boolean {
+export function hasArt(coverArt: string | undefined | null): coverArt is string {
   return !!coverArt && !/_0$/.test(coverArt);
 }
 
