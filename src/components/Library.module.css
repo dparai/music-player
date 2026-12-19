@@ -115,6 +115,13 @@
   padding: 24px;
 }
 
+.listWrap {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
 .list {
   flex: 1;
   min-height: 0;
@@ -125,10 +132,48 @@
 }
 
 .rowWrap {
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+}
+
+.rowIntro {
+  animation: rowIn 0.38s var(--ease) both;
+}
+
+@keyframes rowIn {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: none; }
+}
+
+.slide {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
+  height: 100%;
+  touch-action: pan-y;
+  transition: transform 0.22s var(--ease);
+  will-change: transform;
 }
+
+.swipeBg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-right: 24px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  opacity: 0;
+}
+
+.rowWrap[data-drag] .swipeBg { opacity: 1; }
+.rowWrap[data-drag] .slide { background: var(--bg); }
 
 .letterBadge {
   position: absolute;
@@ -152,8 +197,13 @@
   padding: 6px 8px 6px 34px;
   border-radius: var(--radius-sm);
   text-align: left;
-  transition: background 0.12s;
+  transition: background 0.12s, transform 0.12s;
   min-width: 0;
+}
+
+.row:active {
+  background: var(--surface-hover);
+  transform: scale(0.985);
 }
 
 .row:hover {
@@ -166,6 +216,24 @@
 
 .active .songTitle {
   color: var(--accent);
+}
+
+.coverBox {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  background: var(--surface);
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.coverBox .cover {
+  opacity: 0;
+  transition: opacity 0.3s var(--ease);
+}
+
+.coverBox .coverIn {
+  opacity: 1;
 }
 
 .cover,
@@ -341,4 +409,48 @@
 
 .dlFail {
   color: #ff8a8a;
+}
+
+/* A-Z strip and its letter bubble */
+.scrub {
+  position: absolute;
+  right: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 22px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-dim);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  z-index: 3;
+}
+
+.scrubBubble {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 72px;
+  height: 72px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 22px;
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--accent-ink);
+  background: var(--accent);
+  z-index: 4;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rowIntro { animation: none; }
+  .coverBox .cover { transition: none; }
 }

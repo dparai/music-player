@@ -1,5 +1,7 @@
 import type { SubsonicSong, SubsonicCredentials } from "@/lib/subsonic";
 import { coverArtUrl } from "@/lib/subsonic";
+import { CoverImg } from "./CoverImg";
+import { useFastTap } from "@/lib/fastTap";
 import { PlayIcon, PauseIcon, NoteIcon, SpinnerIcon } from "./icons";
 import styles from "./MiniPlayer.module.css";
 
@@ -14,13 +16,14 @@ interface Props {
 }
 
 export function MiniPlayer({ song, creds, playing, loading, progress, onToggle, onClick }: Props) {
+  const tap = useFastTap(onClick, true);
   return (
     <div
       className={styles.bar}
       role="button"
       tabIndex={0}
       aria-label={`Open player: ${song.title}`}
-      onClick={onClick}
+      {...tap}
       onKeyDown={(e) => {
         if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
@@ -29,7 +32,7 @@ export function MiniPlayer({ song, creds, playing, loading, progress, onToggle, 
       }}
     >
       {song.coverArt ? (
-        <img className={styles.art} src={coverArtUrl(creds, song.coverArt, "96")} alt="" />
+        <CoverImg className={styles.art} src={coverArtUrl(creds, song.coverArt, "96")} />
       ) : (
         <div className={styles.artPlaceholder}><NoteIcon size={20} /></div>
       )}
