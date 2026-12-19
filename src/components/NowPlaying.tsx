@@ -1,9 +1,11 @@
 import { useRef, useState, useEffect, useCallback, useMemo } from "react";
 import type { SubsonicSong, SubsonicCredentials, SongAnalysis } from "@/lib/subsonic";
 import { streamUrl, coverArtUrl } from "@/lib/subsonic";
-import { CoverImg } from "./CoverImg";
+import { CoverStack, type CoverArt, type CoverStackHandle } from "./CoverStack";
+import { classifyGesture, rubberBand, slideMode, swipeDecision, swipeVelocity, type SlideDir } from "@/lib/coverSlide";
 import { loadQuality, saveQuality, streamFormat, transcodeFor, type Quality } from "@/lib/quality";
 import { knownSeekable, whenSeekable } from "@/lib/streamReady";
+import { hasArt } from "@/lib/coverArt";
 import { QualityMenu } from "./QualityMenu";
 import { SoundMenu } from "./SoundMenu";
 import {
@@ -19,7 +21,8 @@ import {
   downbeatAtOrBefore, phaseError, chooseTransition,
 } from "@/lib/dj";
 import type { AutoMixTrack, AutoMixTrackDetail } from "@/lib/automix";
-import { findAutoMixTrack, getAutoMixTrack } from "@/lib/automix";
+import { findAutoMixTrack, getAutoMixTrack, reportPlayFailure } from "@/lib/automix";
+import { shouldReportWebError } from "@/lib/playFailure";
 import { PlayIcon, PauseIcon, PrevIcon, NextIcon, ShuffleIcon, MixIcon, NoteIcon, LyricsIcon, SpinnerIcon } from "./icons";
 import { LyricsView } from "./LyricsView";
 import { fetchLyrics, type Lyrics } from "@/lib/lyrics";
@@ -174,8 +177,12 @@ export function NowPlaying({
 }: Props) {
   // Pull the cover down to close the player (like Poweramp): the cover follows the finger, shrinking a little,
   // and past the threshold (or with a quick flick) the view transition carries it to the mini player.
-  const coverDrag = useRef({ y: 0, x: 0, t: 0, dy: 0, on: false });
+  const coverDrag = useRef<{
+    y: number; x: number; t: number; dy: number; on: boolean;
+    kind: "pending" | "sideways" | "down" | "ignore"; dx: number; lx: number; lt: number; v: number;
+  }>({ y: 0, x: 0, t: 0, dy: 0, on: false, kind: "pending", dx: 0, lx: 0, lt: 0, v: 0 });
   const coverEl = useRef<HTMLDivElement>(null);
+  const coverStack = useRef<CoverStackHandle>(null);
   const resetCover = useCallback((animate: boolean) => {
     const el = coverEl.current;
     if (!el) return;
@@ -183,17 +190,32 @@ export function NowPlaying({
     el.style.transform = "";
     el.style.opacity = "";
   }, []);
+  // Drag on the cover: down goes to the Library; sideways changes songs (the cover follows the finger).
+  // The first 6 px decide which, and the drag stays that for good.
   const coverDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!onOpenLibrary || window.matchMedia("(min-width: 900px)").matches) return;
-    coverDrag.current = { y: e.clientY, x: e.clientX, t: performance.now(), dy: 0, on: true };
+    if (window.matchMedia("(min-width: 900px)").matches) return;
+    coverDrag.current = { y: e.clientY, x: e.clientX, t: performance.now(), dy: 0, on: true, kind: "pending", dx: 0, lx: e.clientX, lt: performance.now(), v: 0 };
   };
   const coverMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const d = coverDrag.current;
     if (!d.on) return;
+    const dx = e.clientX - d.x;
     const dy = e.clientY - d.y;
-    if (d.dy === 0 && (Math.abs(e.clientX - d.x) > Math.abs(dy) || dy < 0)) return; // sideways or upward: not ours
-    if (dy < 6 && d.dy === 0) return;
-    if (d.dy === 0) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ } }
+    if (d.kind === "pending") {
+      const k = classifyGesture(dx, dy);
+      if (k === "pending") return;
+      if (k === "ignore" || (k === "down" && !onOpenLibrary)) { d.on = false; return; }
+      d.kind = k;
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
+    if (d.kind === "sideways") {
+      const now = performance.now();
+      if (e.clientX !== d.lx) d.v = swipeVelocity(e.clientX - d.lx, now - d.lt);
+      d.lx = e.clientX; d.lt = now; d.dx = dx;
+      const canGo = dx < 0 ? !!nextSongRef.current : !!queueBefore?.length;
+      coverStack.current?.dragTo(rubberBand(dx, canGo));
+      return;
+    }
     d.dy = Math.max(1, dy);
     const el = coverEl.current;
     if (!el) return;
@@ -206,9 +228,27 @@ export function NowPlaying({
     const d = coverDrag.current;
     if (!d.on) return;
     d.on = false;
+    if (d.kind === "sideways") {
+      const dir: 1 | -1 = d.dx < 0 ? 1 : -1;
+      const canGo = dir === 1 ? !!nextSongRef.current : !!queueBefore?.length;
+      const width = coverEl.current?.clientWidth || 300;
+      const commit = swipeDecision(d.dx, width, d.v, canGo) === "commit";
+      coverStack.current?.release(commit, dir);
+      if (commit) (dir === 1 ? onNextRef.current : onPrevRef.current)();
+      return;
+    }
+    if (d.kind !== "down") return;
     const fast = d.dy / Math.max(1, performance.now() - d.t) > 0.6; // px per ms: a flick
     if (d.dy > 90 || (fast && d.dy > 30)) onOpenLibrary?.(() => resetCover(false));
     else resetCover(true);
+  };
+  // The system took the touch (a scroll, a gesture): never change songs or views, just settle back.
+  const coverCancel = () => {
+    const d = coverDrag.current;
+    if (!d.on) return;
+    d.on = false;
+    if (d.kind === "sideways") coverStack.current?.release(false, d.dx < 0 ? 1 : -1);
+    else if (d.kind === "down") resetCover(true);
   };
   const audioARef = useRef<HTMLAudioElement>(null);
   const audioBRef = useRef<HTMLAudioElement>(null);
@@ -548,7 +588,7 @@ export function NowPlaying({
       title: s.title,
       artist: s.artist ?? "Unknown",
       album: s.album ?? "Unknown",
-      artwork: s.coverArt
+      artwork: hasArt(s.coverArt)
         ? [{ src: coverArtUrl(creds, s.coverArt, "512"), sizes: "512x512", type: "image/jpeg" }]
         : [],
     });
@@ -1321,6 +1361,7 @@ export function NowPlaying({
   // between them must not reach the OS as "paused".
   const handoffRef = useRef(false);
 
+  const visibleSince = useRef(Date.now()); // the page last came into view (page load counts)
   // Record what the audio elements and the page do, for the #debug panel.
   useEffect(() => {
     const els = [audioARef.current, audioBRef.current];
@@ -1338,12 +1379,23 @@ export function NowPlaying({
     els.forEach((a, i) => {
       if (!a) return;
       for (const n of names) {
-        const h = () => diag(`audio ${n}`, n === "error" ? { ...info(a, i), code: a.error?.code, msg: a.error?.message } : info(a, i));
+        const h = () => {
+          diag(`audio ${n}`, n === "error" ? { ...info(a, i), code: a.error?.code, msg: a.error?.message } : info(a, i));
+          // A song that won't play is reported to the server, which tells the user (Library notice).
+          const code = a.error?.code;
+          const id = a.src.match(/[?&]id=([^&]+)/)?.[1];
+          if (n === "error" && id && shouldReportWebError({ code, online: navigator.onLine, msSinceVisible: Date.now() - visibleSince.current })) {
+            reportPlayFailure(decodeURIComponent(id), `web: media error ${code}`);
+          }
+        };
         a.addEventListener(n, h);
         cleanups.push(() => a.removeEventListener(n, h));
       }
     });
-    const vis = () => diag("page " + document.visibilityState, { ctx: audioCtxRef.current?.state ?? null });
+    const vis = () => {
+      if (!document.hidden) visibleSince.current = Date.now();
+      diag("page " + document.visibilityState, { ctx: audioCtxRef.current?.state ?? null });
+    };
     document.addEventListener("visibilitychange", vis);
     diag("player mounted", { ua: navigator.userAgent, hidden: document.hidden });
     return () => {
@@ -1419,7 +1471,7 @@ export function NowPlaying({
   }
 
   const coverSrc = useMemo(
-    () => song?.coverArt ? coverArtUrl(creds, song.coverArt, "512") : null,
+    () => song && hasArt(song.coverArt) ? coverArtUrl(creds, song.coverArt, "512") : null,
     [song?.id, song?.coverArt, creds],
   );
 
@@ -1431,6 +1483,44 @@ export function NowPlaying({
 
   // Lyrics are fetched on first open, then on every song change while the panel is open.
   const [lyricsOpen, setLyricsOpen] = useState(false);
+
+  // Song change: which way the covers slide, and whether they slide at all. Worked out once per
+  // change: forward unless the new song is the one before (Previous, or a swipe right).
+  const art = (s: SubsonicSong | null | undefined): CoverArt | null =>
+    s ? { src: hasArt(s.coverArt) ? coverArtUrl(creds, s.coverArt, "512") : null, seed: s.id } : null;
+  const prevSong = queueBefore?.length ? queueBefore[queueBefore.length - 1]! : null;
+  const neighbours = useRef<{ next: string | null; prev: string | null }>({ next: null, prev: null });
+  const change = useRef<{ id: string | null; dir: SlideDir; mode: "slide" | "fade" | "none"; text: { title: string; artist: string; album?: string } | null }>(
+    { id: null, dir: 0, mode: "none", text: null },
+  );
+  const lastText = useRef<{ title: string; artist: string; album?: string } | null>(null);
+  if (song && change.current.id !== song.id) {
+    const first = change.current.id === null;
+    const dir: SlideDir = neighbours.current.prev === song.id && neighbours.current.next !== song.id ? -1 : 1;
+    const mode = slideMode({
+      first,
+      hidden: typeof document !== "undefined" && document.hidden,
+      reducedMotion: typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      lyricsOpen,
+      morphing: typeof document !== "undefined" && document.documentElement.dataset.morph === "1",
+    });
+    change.current = { id: song.id, dir, mode, text: mode === "none" ? null : lastText.current };
+  }
+  useEffect(() => {
+    neighbours.current = { next: nextSong?.id ?? null, prev: prevSong?.id ?? null };
+  });
+  useEffect(() => {
+    if (song) lastText.current = { title: song.title, artist: song.artist ?? "Unknown artist", album: song.album };
+  });
+  // The old title and artist fade out over 120 ms on top of the new ones.
+  const [oldText, setOldText] = useState<{ key: string; title: string; artist: string; album?: string } | null>(null);
+  useEffect(() => {
+    const t = change.current.text;
+    if (!song || !t) { setOldText(null); return; }
+    setOldText({ key: song.id, ...t });
+    const timer = window.setTimeout(() => setOldText(null), 130);
+    return () => window.clearTimeout(timer);
+  }, [song?.id]);
   const [lyricsSeen, setLyricsSeen] = useState(false);
   const [lyricsState, setLyricsState] = useState<{ status: "loading" | "ready" | "none" | "error" | "offline"; data: Lyrics | null }>(
     { status: "none", data: null },
@@ -1532,22 +1622,36 @@ export function NowPlaying({
               onPointerDown={coverDown}
               onPointerMove={coverMove}
               onPointerUp={coverUp}
-              onPointerCancel={coverUp}
+              onPointerCancel={coverCancel}
             >
-              {coverSrc ? (
-                <CoverImg key={coverSrc} className={styles.cover} src={coverSrc} />
-              ) : (
-                <div className={styles.coverPlaceholder}><NoteIcon size={64} /></div>
-              )}
+              <CoverStack
+                ref={coverStack}
+                songId={song.id}
+                art={art(song)!}
+                dir={change.current.dir}
+                mode={change.current.mode}
+                next={art(nextSong)}
+                prev={art(prevSong)}
+                className={styles.cover}
+              />
             </div>
           </div>
         </div>
 
         <div className={styles.songRow}>
           <div className={styles.songInfo}>
-            <h2 className={styles.title}>{song.title}</h2>
-            <p className={styles.artist}>{song.artist ?? "Unknown artist"}</p>
-            {song.album && <p className={styles.album}>{song.album}</p>}
+            <div key={song.id} className={`${styles.songText} ${change.current.mode === "none" ? "" : styles.textIn}`}>
+              <h2 className={styles.title}>{song.title}</h2>
+              <p className={styles.artist}>{song.artist ?? "Unknown artist"}</p>
+              {song.album && <p className={styles.album}>{song.album}</p>}
+            </div>
+            {oldText && (
+              <div key={`old-${oldText.key}`} className={`${styles.songText} ${styles.textOut}`} aria-hidden="true">
+                <h2 className={styles.title}>{oldText.title}</h2>
+                <p className={styles.artist}>{oldText.artist}</p>
+                {oldText.album && <p className={styles.album}>{oldText.album}</p>}
+              </div>
+            )}
           </div>
           <button
             className={`${styles.lyricsBtn} ${lyricsOpen ? styles.lyricsBtnOn : ""}`}

@@ -82,12 +82,55 @@ ffmpeg -i %s -ss %t -map 0:a:0 -b:a %bk -v 0 -af aresample=resampler=soxr:precis
   Navidrome's cache keeps the old command's output until it is evicted (the key does not include the command).
 - The MP3 row (Safari before 18.4) is unchanged: LAME takes 44.1 and 48 kHz as they are.
 
+## Cover art in Redis
+
+`GET /rest/getCoverArt` is answered by AutoMix (`cover_cache.py`), not Navidrome. A hit comes from Redis memory; a miss is fetched from Navidrome with the caller's own credentials, stored (90 days) and served with `Cache-Control: immutable` plus an ETag. If Redis is down, covers are fetched from Navidrome each time. After the first request following a restart, a background pass fetches every song's cover at the sizes the app uses (64, 80, 96, 512).
+
+Setup (not yet applied unless noted in the deploy log):
+
+```
+sudo apt install redis-server
+# /etc/redis/redis.conf: bind 127.0.0.1 ::1, maxmemory 256mb, maxmemory-policy allkeys-lru, save ""
+sudo systemctl restart redis-server
+/opt/automix/venv/bin/pip install redis
+```
+
+Caddy: add this line **above** `handle /rest/*`: `handle /rest/getCoverArt { reverse_proxy 127.0.0.1:8000 }`. Then copy `server/automix/*.py` and `sudo systemctl restart automix`. Check with `curl -sI "<cover url>"`: `X-Cover-Cache: hit` on the second request. To undo, remove the Caddy line and reload.
+
 ## The nightly job (`server/automix/sync-music.sh`)
 
 1. `rclone sync "gdrive:My Music" /srv/music --max-delete 5`: Drive deletions are mirrored; a run that would delete more than 5 files stops, so a renamed, empty or unreachable Drive folder cannot wipe the library.
 2. Cover cache cleanup: files in `/var/lib/navidrome/cache/images` that nobody has read for 90 days are deleted, and Navidrome is restarted if any were (it keeps an in-memory index of that cache).
 3. `analyze.py`: updates `analysis.json` and drops entries of deleted songs.
 4. `POST /automix/rescan`: analyses new or replaced songs and prunes the rest.
+
+## New songs: shown only when ready
+
+AutoMix keeps a `songs` table (in `/opt/automix/automix.db`) with one row per file in `/srv/music`: when it was
+first seen, its stage (`waiting`, `analysing`, `play-check`, `covers`, `ready`, `failed`), the last error in plain
+words, and `ready_at` (set once, never cleared). Brook hides a song until it has been ready once:
+
+1. AutoMix's analysis (beat grid, key, loudness, vocals; the existing "done" rule).
+2. The play check (`play_check.py`): ffmpeg decodes the whole file (damaged = ffmpeg fails, or it decodes under
+   97% of the length ffprobe reports), then converts 20 s with Navidrome's own `opus` (320 kbps) and `mp3`
+   (128 kbps) commands, read from `navidrome.db`.
+3. Its covers are put in Redis (best effort, with the last app login seen; it never blocks a song).
+
+On the first start after this was deployed, every song on disk that Navidrome lists was marked ready, so nothing
+disappeared. A file replaced on Drive stays visible while it is checked again. Files AutoMix can't analyse (formats
+outside `SUPPORTED_EXTENSIONS`) are never hidden.
+
+Endpoints (Navidrome login headers, as the others):
+- `GET /automix/library-status`: `hidden` ids, `preparing` count, `stuck` songs (failed, or not ready 72 h after
+  first seen) and `play_failures` (last 7 days). Answers 503 until the first scan after a restart has run; the app
+  then shows every song.
+- `POST /automix/retry {id}`: resets the song (and its 3-day clock) and queues it; `{"status":"gone"}` if the file
+  is no longer there.
+- `POST /automix/play-failure {id, reason}`: a song that failed to play (web: decode/unsupported errors; Android:
+  songs the player skipped). Counted at most once an hour per song.
+
+The app shows "N new songs getting ready" at the top of the Library, and a notice (once per open) for stuck songs
+(with Retry now) and songs that failed to play this week.
 
 ## When a song is deleted from Drive
 
@@ -109,6 +152,11 @@ Server: copy `server/automix/*.py` to `/opt/automix/app`, `server/analyze.py` to
 Backups of earlier states are in `/opt/automix/backup-*`.
 
 ## Known issues
+
+- Fixed 2026-12-18: some songs at High quality were skipped with HTTP 416. The app asked Navidrome to guess each
+  transcode's size (`estimateContentLength`); the real Opus file differs, and players asked for bytes past the
+  real end. The app no longer asks for the guess, the Android cache key moved to `tc2:` (old copies ignored), and
+  the Android player drops a song's cached copy and reloads it once on a 416.
 
 - About 12% of the beat grids (librosa fallback) sit half a beat off, which makes a beat-matched mix gallop. The fix is the neural tracker beat_this (it needs torch, which lives in `/opt/demucs/venv`) and a full re-analysis.
 - Phones stream the original files (`format=raw`; 142 of 170 songs are FLAC at about 39 MB). A "Data saver" stream (Opus 128) would cut that to about 4 MB but needs seek testing.

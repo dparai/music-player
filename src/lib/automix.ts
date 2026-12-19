@@ -1,6 +1,7 @@
 import type { SubsonicSong } from "./subsonic";
 import { buildNameIndex, matchByName, type NameIndex } from "./match";
 import { loadCredentials } from "./storage";
+import type { LibraryStatus } from "./libraryStatus";
 import md5 from "md5";
 
 function automixUrl(path: string): string {
@@ -131,6 +132,22 @@ export interface AutoMixStats {
 
 export async function getAutoMixStats(): Promise<AutoMixStats> {
   return automixFetch<AutoMixStats>("/stats");
+}
+
+// Which songs aren't ready yet, and what to tell the user (lib/libraryStatus.ts).
+export function getLibraryStatus(): Promise<LibraryStatus> {
+  return automixFetch<LibraryStatus>("/library-status");
+}
+
+export function retrySong(id: string): Promise<{ status: "queued" | "gone" }> {
+  return automixFetch("/retry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+}
+
+// Fire and forget: a song that failed to play.
+export function reportPlayFailure(id: string, reason: string): void {
+  void automixFetch("/play-failure", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, reason }),
+  }).catch(() => {});
 }
 
 export function invalidateTrackCache(): void {

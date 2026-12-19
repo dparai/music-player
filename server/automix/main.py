@@ -6,16 +6,23 @@ import os
 import sqlite3
 import sys
 import threading
+import urllib.parse
 import time
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from analysis_v2 import ANALYSIS_VERSION, MAX_DEMUCS_ATTEMPTS, analyze_track as analyze_v2, demucs_available  # noqa: E402
-from auth import require_user  # noqa: E402
-from navidrome_ids import navidrome_ids, navidrome_titles  # noqa: E402
+from auth import NAVIDROME, require_user, subsonic_user_ok  # noqa: E402
+from cover_cache import (  # noqa: E402
+    CoverCache, clean_params as clean_cover_params, navidrome_fetcher, song_cover_id as cover_song_id,
+    warm as cover_warm, warm_one as cover_warm_one,
+)
+from navidrome_ids import NAVIDROME_DB, navidrome_ids, navidrome_songs, navidrome_titles  # noqa: E402
+from play_check import play_check, transcode_commands  # noqa: E402
+import readiness  # noqa: E402
 from cleanup import prune_lyrics_cache  # noqa: E402
 from lrclib import lookup_any as lrclib_lookup  # noqa: E402
 
@@ -94,6 +101,7 @@ def init_db():
                 conn.execute(f"ALTER TABLE tracks ADD COLUMN {col} {typ}")
         conn.execute("CREATE INDEX IF NOT EXISTS tracks_navidrome_id ON tracks(navidrome_id)")
         conn.commit()
+        readiness.init_songs(conn)
         conn.close()
 
 # --- Analysis ---
@@ -237,6 +245,69 @@ def _demucs_retry_paths() -> set[str]:
         c.close()
     return rows
 
+# --- Readiness: a song new to the library is shown once it is analysed, plays, and has covers ---
+_last_auth: dict[str, str] | None = None  # the last app login seen (u, t, s): used to warm covers
+
+def _with_db(fn):
+    with _db_lock:
+        conn = get_db()
+        try:
+            return fn(conn)
+        finally:
+            conn.close()
+
+_songs_tracked = False  # library-status answers 503 until the first scan has listed the files
+
+def _track_songs(on_disk: set[str], done: set[str]) -> None:
+    global _songs_tracked
+    if not on_disk:
+        return  # /srv/music empty or unmounted: never take that as "every song is gone"
+    now = time.time()
+    # First run only: every song visible today stays visible, analysed or not.
+    listed = {os.path.normpath(p) for p in navidrome_songs()}
+    today = done | {p for p in on_disk if os.path.normpath(p) in listed}
+    def go(conn):
+        readiness.seen(conn, on_disk, now)
+        readiness.migrate_existing(conn, today, now)
+    _with_db(go)
+    _songs_tracked = True
+
+def _is_ready(path: str) -> bool:
+    return _with_db(lambda c: readiness.is_ready(c, path))
+
+def _set_stage(path: str, stage: str, error: str | None = None) -> None:
+    _with_db(lambda c: readiness.set_stage(c, path, stage, error))
+
+def _warm_covers(path: str) -> None:
+    """Best effort: put the song's covers in the cache. Never blocks readiness (covers also load on demand)."""
+    auth = _last_auth
+    song = navidrome_songs().get(os.path.normpath(path))
+    if not auth or not song:
+        return
+    try:
+        cover_id = cover_song_id(NAVIDROME, auth, song[0])
+        if cover_id and not cover_id.endswith("_0"):  # "_0": no art (the app draws a vinyl)
+            cover_warm_one(_cover_cache, NAVIDROME, auth, cover_id)
+    except Exception as e:
+        print(f"  cover warm skipped: {e}", flush=True)
+
+def _finish(path: str, recheck: bool = True) -> None:
+    """After the analysis: play check (unless told the file is unchanged), covers, then ready."""
+    if recheck:
+        _set_stage(path, "play-check")
+        try:
+            reason = play_check(path, transcode_commands(NAVIDROME_DB))
+        except Exception as e:
+            print(f"  play check could not run: {e}", flush=True)
+            reason = None if _is_ready(path) else "the play check could not run"
+        if reason:
+            _set_stage(path, "failed", reason)
+            print(f"  play check: {reason}", flush=True)
+            return
+    _set_stage(path, "covers")
+    _warm_covers(path)
+    _with_db(lambda c: readiness.mark_ready(c, path, time.time()))
+
 def _scan():
     try:
         os.nice(10)  # this thread only (Linux): keep Navidrome streaming smooth
@@ -245,9 +316,13 @@ def _scan():
     _rescan_requested.clear()
     on_disk = _list_audio()
     done, known = _prune_and_link(on_disk)
+    _track_songs(on_disk, done)
     # New files first, then outdated or replaced rows, then Demucs retries.
     retries = _demucs_retry_paths()
     queue = sorted(on_disk - done, key=lambda p: (p in known, p in retries, p))
+    # Analysed but never made ready (the play check is new, or a restart came between the steps).
+    for path in sorted(p for p in done if not _is_ready(p)):
+        _finish(path, recheck=True)
     if not queue:
         print("No new tracks to analyze.", flush=True)
         return
@@ -261,12 +336,22 @@ def _scan():
             _rescan_requested.clear()
             on_disk = _list_audio()
             done, known = _prune_and_link(on_disk)
+            _track_songs(on_disk, done)
             last_link = time.monotonic()
             queued = set(queue)
             fresh = sorted(p for p in on_disk - done - known - queued - failed)
             queue = fresh + [p for p in queue if p in on_disk]
             if fresh:
                 print(f"Rescan: {len(fresh)} new tracks moved to the front.", flush=True)
+            # Songs reset by Retry now: analysed ones only need the play check, the rest go first.
+            for p in _with_db(readiness.waiting_paths):
+                if p not in on_disk or p in queue:
+                    continue
+                if p in done:
+                    _finish(p, recheck=True)
+                else:
+                    failed.discard(p)
+                    queue.insert(0, p)
         elif time.monotonic() - last_link > LINK_EVERY:
             with _db_lock:
                 conn = get_db()
@@ -278,10 +363,16 @@ def _scan():
         n += 1
         print(f"  [{n}/{n + len(queue)}] {Path(path).name}...", flush=True)
         try:
+            _set_stage(path, "analysing")
             _analyse_one(path)
         except Exception as e:
             failed.add(path)
+            # A song already in the library (a Demucs retry, a new analysis version) stays as it is.
+            _set_stage(path, "ready" if _is_ready(path) else "failed", None if _is_ready(path) else "the analysis failed")
             print(f"  FAILED: {e}", flush=True)
+            continue
+        # A Demucs retry of a song that is already ready changes only its vocals: no new play check.
+        _finish(path, recheck=not (path in retries and _is_ready(path)))
 
     with _db_lock:
         conn = get_db()
@@ -351,14 +442,116 @@ def lyrics(artist: str = "", title: str = "", album: str = "", duration: float =
     finally:
         conn.close()
 
-@app.post("/automix/rescan", dependencies=[Depends(require_user)])
-def rescan():
+# --- Cover art: served from Redis, filled from Navidrome (Caddy routes /rest/getCoverArt here) ---
+try:
+    import redis as _redis
+    _redis_client = _redis.Redis.from_url(os.environ.get("AUTOMIX_REDIS", "redis://127.0.0.1:6379/0"),
+                                          socket_timeout=0.5, socket_connect_timeout=0.5)
+except Exception:  # no redis package: covers pass straight through to Navidrome
+    _redis_client = None
+_cover_cache = CoverCache(_redis_client)
+_cover_warm_started = False
+
+def _warm_once(auth: dict) -> None:
+    global _cover_warm_started
+    if _cover_warm_started:
+        return
+    _cover_warm_started = True
+    def run():
+        try:
+            print("cover warm:", cover_warm(_cover_cache, NAVIDROME, auth), flush=True)
+        except Exception as e:
+            print("cover warm failed:", e, flush=True)
+    threading.Thread(target=run, daemon=True).start()
+
+@app.get("/rest/getCoverArt")
+def get_cover_art(request: Request, id: str = "", size: str | None = None, if_none_match: str | None = Header(None)):
+    q = request.query_params
+    auth = {k: q.get(k, "") for k in ("u", "t", "s")}
+    if not all(auth.values()):
+        raise HTTPException(401, "missing credentials")
+    if not subsonic_user_ok(auth["u"], auth["t"], auth["s"]):
+        raise HTTPException(401, "invalid Subsonic credentials")
+    clean = clean_cover_params(id, size)
+    if clean is None:
+        raise HTTPException(400, "bad cover id or size")
+    cover_id, size = clean
+    etag = f'"{cover_id}-{size or "orig"}"'  # the id already encodes the image's version
+    headers = {"Cache-Control": "public, max-age=31536000, immutable", "ETag": etag}
+    if if_none_match == etag:
+        return Response(status_code=304, headers=headers)
+    try:
+        got = _cover_cache.get(cover_id, size, navidrome_fetcher(NAVIDROME, auth))  # fetches as this caller
+    except Exception:
+        raise HTTPException(502, "Navidrome unavailable")
+    if got is None:
+        raise HTTPException(404, "no such cover")
+    body, ctype, hit = got
+    global _last_auth
+    _last_auth = auth
+    _warm_once(auth)
+    return Response(content=body, media_type=ctype, headers={**headers, "X-Cover-Cache": "hit" if hit else "miss"})
+
+def _start_scan() -> str:
     if _scan_lock.locked():
         _rescan_requested.set()
-        return {"status": "queued"}  # the running scan picks new files up next
-    thread = threading.Thread(target=scan_and_analyze, daemon=True)
-    thread.start()
-    return {"status": "scan_started"}
+        return "queued"  # the running scan picks new files up next
+    threading.Thread(target=scan_and_analyze, daemon=True).start()
+    return "scan_started"
+
+@app.post("/automix/rescan", dependencies=[Depends(require_user)])
+def rescan():
+    return {"status": _start_scan()}
+
+# --- Library status: which songs the app hides, and what to tell the user ---
+def _remember_auth(request: Request | None) -> None:
+    """The app's login from AutoMix's own headers: the scan uses it to warm new songs' covers."""
+    global _last_auth
+    if request is None:
+        return
+    h = request.headers
+    u, t, s_ = h.get("x-subsonic-user"), h.get("x-subsonic-token"), h.get("x-subsonic-salt")
+    if u and t and s_:
+        _last_auth = {"u": urllib.parse.unquote(u), "t": t, "s": s_}
+
+@app.get("/automix/library-status", dependencies=[Depends(require_user)])
+def library_status(request: Request = None):  # type: ignore[assignment]
+    if not _songs_tracked:
+        raise HTTPException(503, "library not scanned yet")
+    _remember_auth(request)
+    # Only files AutoMix can prepare: other formats, and files Navidrome still lists after a
+    # deletion, are never hidden (nothing would ever make them ready).
+    songs = {p: v for p, v in navidrome_songs().items()
+             if Path(p).suffix.lower() in SUPPORTED_EXTENSIONS and os.path.exists(p)}
+    ids = {p: v[0] for p, v in songs.items()}
+    by_id = {v[0]: v for v in songs.values()}
+    now = time.time()
+    def go(conn):
+        return (readiness.hidden_ids(conn, ids), readiness.preparing_count(conn, ids),
+                readiness.stuck(conn, now, songs), readiness.failures(conn, now))
+    hidden, preparing, stuck, fails = _with_db(go)
+    for f in fails:
+        f["title"] = by_id.get(f["id"], ("", "", ""))[1]
+    return {"hidden": hidden, "preparing": preparing, "stuck": stuck, "play_failures": fails}
+
+@app.post("/automix/retry", dependencies=[Depends(require_user)])
+def retry_song(body: dict):
+    song_id = str(body.get("id") or "")
+    path = next((p for p, v in navidrome_songs().items() if v[0] == song_id), None)
+    if not path or not os.path.exists(path):
+        return {"status": "gone"}
+    if not _with_db(lambda c: readiness.reset_for_retry(c, path, time.time())):
+        return {"status": "gone"}
+    _start_scan()
+    return {"status": "queued"}
+
+@app.post("/automix/play-failure", dependencies=[Depends(require_user)])
+def play_failure(body: dict):
+    song_id = str(body.get("id") or "")
+    if not song_id:
+        return {"counted": False}
+    reason = str(body.get("reason") or "")
+    return {"counted": _with_db(lambda c: readiness.record_failure(c, song_id, reason, time.time()))}
 
 @app.get("/automix/stats", dependencies=[Depends(require_user)])
 def stats():

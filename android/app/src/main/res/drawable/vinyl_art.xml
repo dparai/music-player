@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The vinyl record shown on the lock screen and notification for songs without cover art (matches VinylArt.tsx). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="512dp" android:height="512dp" android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#16161C" android:pathData="M0,0h100v100h-100z"/>
+    <path android:fillColor="#0B0B0F" android:pathData="M3,50 a47,47 0 1,0 94,0 a47,47 0 1,0 -94,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M6,50 a44,44 0 1,0 88,0 a44,44 0 1,0 -88,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M9,50 a41,41 0 1,0 82,0 a41,41 0 1,0 -82,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M12,50 a38,38 0 1,0 76,0 a38,38 0 1,0 -76,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M15,50 a35,35 0 1,0 70,0 a35,35 0 1,0 -70,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M18,50 a32,32 0 1,0 64,0 a32,32 0 1,0 -64,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M21,50 a29,29 0 1,0 58,0 a29,29 0 1,0 -58,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M24,50 a26,26 0 1,0 52,0 a26,26 0 1,0 -52,0"/>
+    <path android:strokeColor="#24242C" android:strokeWidth="0.6" android:pathData="M27,50 a23,23 0 1,0 46,0 a23,23 0 1,0 -46,0"/>
+    <path android:strokeColor="#24FFFFFF" android:strokeWidth="2.2" android:strokeLineCap="round" android:pathData="M22,30 A34,34 0 0,1 46,16.5"/>
+    <path android:fillColor="#7F77DD" android:pathData="M35,50 a15,15 0 1,0 30,0 a15,15 0 1,0 -30,0"/>
+    <path android:fillColor="#0B0B0F" android:pathData="M48,50 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0"/>
+</vector>

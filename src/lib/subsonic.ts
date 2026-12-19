@@ -160,8 +160,8 @@ export function streamUrl(creds: SubsonicCredentials, songId: string, transcode?
     id: songId,
     format: transcode.format,
     maxBitRate: String(transcode.maxBitRate),
-    // A transcoded stream has no known size; the estimate lets the browser show a length.
-    estimateContentLength: "true",
+    // No estimateContentLength: Navidrome's guess (bitrate x duration) differs from the real
+    // transcode, and players then ask for bytes past the real end (HTTP 416) and skip the song.
   });
 }
 

@@ -44,6 +44,7 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private val main = Handler(Looper.getMainLooper())
     private var retries = 0
+    private val retry416 = RetryPolicy()
     private var skips = 0   // songs in a row that failed without one playing
     private var stalls = 0
     private val prefetcher = Prefetcher()
@@ -149,6 +150,9 @@ class PlaybackService : MediaSessionService() {
             if (!isPrimary(player)) return
             Log.i(TAG, "transition id=${item?.mediaId} reason=$reason index=${player.currentMediaItemIndex}/${player.mediaItemCount}")
             retries = 0
+            // A song gets one "drop the copy and reload" per time it comes up (not per READY: a bad
+            // length can reach READY and fail again, which would loop for ever).
+            item?.mediaId?.let { retry416.reset(it) }
             // A skip, a new queue or a song that ended by itself while a mix was loading: the mix no longer fits.
             if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) crossfader.primaryChangedUnderneath()
             schedulePrefetch(player)
@@ -293,6 +297,14 @@ class PlaybackService : MediaSessionService() {
         val http = error.cause as? HttpDataSource.InvalidResponseCodeException
         val code = http?.responseCode
         val gone = code == 404 || code == 410
+        // 416: the length the player holds is wrong (a bad cached copy). Once per song: drop it, load afresh.
+        val item = player.currentMediaItem
+        if (code == 416 && item != null && retry416.on416(item.mediaId)) {
+            Log.i(TAG, "416 on ${item.mediaId}: dropping its cached copy and loading it again")
+            item.localConfiguration?.customCacheKey?.let { BrookMedia.dropCached(it) }
+            player.prepare()
+            return
+        }
         val serverFailed = http != null && !gone
         val network = !gone && error.errorCode in listOf(
             PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -315,6 +327,8 @@ class PlaybackService : MediaSessionService() {
     private fun skipSong(player: ExoPlayer, why: String) {
         retries = 0
         skips++
+        // Kept for the web UI, which reports it to the server so the user hears about it.
+        player.currentMediaItem?.mediaId?.let { BrookMedia.failures.add(it, "android: $why", System.currentTimeMillis() / 1000) }
         if (!player.hasNextMediaItem() || skips > player.mediaItemCount) {
             Log.w(TAG, "nothing else to try after $skips failed songs ($why): pausing")
             player.pause()

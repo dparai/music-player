@@ -1,3 +1,4 @@
+import type { LibraryStatus } from "./libraryStatus";
 import type { SubsonicCredentials, SubsonicSong } from "./subsonic";
 
 const CREDS_KEY = "deepakmusic_creds";
@@ -22,7 +23,7 @@ export function loadCredentials(): SubsonicCredentials | null {
 
 export function clearCredentials(): void {
   localStorage.removeItem(CREDS_KEY);
-  try { localStorage.removeItem(SONGS_KEY); } catch {}
+  try { localStorage.removeItem(SONGS_KEY); localStorage.removeItem(STATUS_KEY); } catch {}
 }
 
 // The last library list, so the app can show it before the network answers.
@@ -72,4 +73,23 @@ export function saveSetting(key: string, value: string): void {
 
 export function loadSetting(key: string): string | null {
   try { return localStorage.getItem(`deepakmusic_${key}`); } catch { return null; }
+}
+
+// The last library status (which new songs are still hidden), stored next to the song list so the
+// saved list shown at start is filtered the same way.
+const STATUS_KEY = "brook.libraryStatus";
+
+export function saveLibraryStatus(creds: SubsonicCredentials, status: LibraryStatus): void {
+  try { localStorage.setItem(STATUS_KEY, JSON.stringify({ key: songsKey(creds), status })); } catch {}
+}
+
+export function loadLibraryStatus(creds: SubsonicCredentials): LibraryStatus | null {
+  try {
+    const raw = localStorage.getItem(STATUS_KEY);
+    if (!raw) return null;
+    const data = JSON.parse(raw) as { key?: string; status?: LibraryStatus };
+    return data.key === songsKey(creds) && data.status && Array.isArray(data.status.hidden) ? data.status : null;
+  } catch {
+    return null;
+  }
 }

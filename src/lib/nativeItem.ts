@@ -3,6 +3,7 @@ import { coverArtUrl, streamUrl } from "./subsonic";
 import { transcodeFor, type Quality, type StreamFormat } from "./quality";
 import type { NativeItem } from "./native";
 import { loudnessTrimDb } from "./dj";
+import { hasArt } from "./coverArt";
 
 // The native player has no page to resolve against: a relative URL (the dev server) needs the origin.
 function absolute(url: string): string {
@@ -25,10 +26,11 @@ export function toNativeItem(
     artist: song.artist ?? "",
     album: song.album ?? "",
     url: absolute(streamUrl(creds, song.id, transcode)),
-    cacheKey: transcode ? `tc:${song.id}|${transcode.format}|${transcode.maxBitRate}` : `orig:${song.id}`,
+    // tc2: copies cached under "tc:" may hold a guessed length; the new prefix ignores them.
+    cacheKey: transcode ? `tc2:${song.id}|${transcode.format}|${transcode.maxBitRate}` : `orig:${song.id}`,
     prefetch: transcode !== null && !downloaded,
     gainDb: loudnessTrimDb(lufs, song.replayGain),
-    artUrl: song.coverArt ? absolute(coverArtUrl(creds, song.coverArt, "512")) : null,
+    artUrl: hasArt(song.coverArt) ? absolute(coverArtUrl(creds, song.coverArt, "512")) : null,
     durationMs: Math.round((song.duration || 0) * 1000),
   };
 }

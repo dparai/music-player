@@ -1,6 +1,7 @@
 package com.dpk.brook
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.DatabaseProvider
 import androidx.media3.database.StandaloneDatabaseProvider
@@ -106,6 +107,27 @@ object BrookMedia {
         repeatOne = app.getSharedPreferences("modes", Context.MODE_PRIVATE).getBoolean("repeatOne", false)
         eqs.forEach { it.update(sound) }
         ready = true
+    }
+
+    // The vinyl record (res/drawable/vinyl_art.xml) as PNG bytes: the lock-screen and notification art for
+    // songs without a cover. Drawn once, then kept.
+    val vinylArt: ByteArray by lazy {
+        val d = androidx.core.content.ContextCompat.getDrawable(appContext, R.drawable.vinyl_art)!!
+        val bmp = android.graphics.Bitmap.createBitmap(512, 512, android.graphics.Bitmap.Config.ARGB_8888)
+        d.setBounds(0, 0, 512, 512)
+        d.draw(android.graphics.Canvas(bmp))
+        java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    // Songs that were skipped because they would not play (read by the web UI: takeFailures).
+    val failures: FailureLog by lazy {
+        val prefs = appContext.getSharedPreferences("failures", Context.MODE_PRIVATE)
+        FailureLog({ prefs.getString("log", null) }, { prefs.edit().putString("log", it).apply() })
+    }
+
+    // Forget the phone's copy of a streamed song (for example one stored with a wrong length).
+    fun dropCached(key: String) {
+        try { streamCache.removeResource(key) } catch (e: Exception) { Log.w("BrookPlayer", "dropCached $key: ${e.message}") }
     }
 
     // The whole song is in this cache.

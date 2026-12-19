@@ -148,10 +148,6 @@
   transition: flex-grow 0.5s var(--ease), opacity 0.4s ease 0.15s;
 }
 
-.cover {
-  animation: fadeIn 0.5s ease both;
-}
-
 .cover,
 .coverPlaceholder {
   width: 100%;
@@ -173,6 +169,11 @@
 /* Song info */
 .songInfo {
   flex: 1;
+  position: relative;
+  min-width: 0;
+}
+
+.songText {
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -505,3 +506,16 @@
   .chips { gap: 5px; padding-left: 10px; padding-right: 10px; }
   .chip { padding: 5px 8px; font-size: 11px; }
 }
+
+/* Song change: the new title and artist rise in just after the cover; the old text fades away. */
+.textIn .title { animation: textRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 80ms both; }
+.textIn .artist,
+.textIn .album { animation: textRise 0.32s cubic-bezier(0.22, 1, 0.36, 1) 140ms both; }
+.textOut {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  animation: textFade 0.12s ease both;
+}
+@keyframes textRise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes textFade { from { opacity: 1; } to { opacity: 0; } }

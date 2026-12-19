@@ -236,6 +236,16 @@ class BrookPlayerPlugin : Plugin() {
         }
     }
 
+    // Songs skipped because they would not play, since the last call (the list is cleared).
+    @PluginMethod
+    fun takeFailures(call: PluginCall) {
+        val arr = JSArray()
+        for (f in BrookMedia.failures.take()) {
+            arr.put(JSObject().apply { put("id", f.id); put("why", f.why); put("at", f.at) })
+        }
+        call.resolve(JSObject().apply { put("items", arr) })
+    }
+
     @PluginMethod
     fun getDownloads(call: PluginCall) {
         main.post { call.resolve(downloadsObject()) }
@@ -345,6 +355,7 @@ class BrookPlayerPlugin : Plugin() {
         if (dur > 0) meta.setDurationMs(dur)
         val art = o.getString("artUrl")
         if (!art.isNullOrEmpty()) meta.setArtworkUri(Uri.parse(art))
+        else meta.setArtworkData(BrookMedia.vinylArt, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
         // Whether the player should fetch this song ahead of time (the web UI says no for big originals).
         val extras = android.os.Bundle()
         extras.putBoolean("prefetch", o.optBoolean("prefetch", false))

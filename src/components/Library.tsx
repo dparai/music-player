@@ -2,6 +2,10 @@ import { memo, useState, useMemo, useCallback, useRef, useEffect, useSyncExterna
 import type { SubsonicSong, SubsonicCredentials } from "@/lib/subsonic";
 import { coverArtUrl } from "@/lib/subsonic";
 import { CoverImg } from "./CoverImg";
+import { VinylArt } from "./VinylArt";
+import { hasArt } from "@/lib/coverArt";
+import { preparingLabel, type LibraryStatus } from "@/lib/libraryStatus";
+import { LibraryNotice } from "./LibraryNotice";
 import { SearchIcon, MoreIcon, LogoutIcon, NoteIcon, NextIcon, TrashIcon, CheckIcon } from "./icons";
 import {
   subscribeDownloads, downloadsVersion, isDownloaded, downloadState, cancelQueued,
@@ -18,6 +22,10 @@ interface Props {
   currentSongId: string | null;
   onPlay: (song: SubsonicSong) => void;
   onPlayNext: (song: SubsonicSong) => void;
+  status?: LibraryStatus | null; // new songs still being prepared on the server
+  showNotice?: boolean;
+  onDismissNotice?: () => void;
+  onRetrySong?: (id: string) => Promise<void>;
 }
 
 type SortKey = "title" | "artist" | "album" | "created";
@@ -105,7 +113,7 @@ const Row = memo(function Row({ song, top, badge, active, saved, dl, coverSrc, i
               <CoverImg className={styles.cover} src={coverSrc} loadedClass={styles.coverIn} />
             </span>
           ) : (
-            <div className={styles.coverPlaceholder}><NoteIcon size={20} /></div>
+            <span className={styles.coverBox}><VinylArt seed={song.id} className={`${styles.cover} ${styles.coverIn}`} /></span>
           )}
           <div className={styles.info}>
             <span className={styles.songTitle}>{song.title}</span>
@@ -125,7 +133,8 @@ const Row = memo(function Row({ song, top, badge, active, saved, dl, coverSrc, i
   );
 });
 
-export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNext }: Props) {
+export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNext, status, showNotice, onDismissNotice, onRetrySong }: Props) {
+  const preparingText = preparingLabel(status?.preparing ?? 0);
   useSyncExternalStore(subscribeDownloads, downloadsVersion); // redraw when a download starts, ends or is removed
   const [onlySaved, setOnlySaved] = useState(false);
   const [query, setQuery] = useState("");
@@ -309,6 +318,15 @@ export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNex
 
       {!online && <p className={styles.offlineNote}>Offline. Showing songs saved on this device.</p>}
 
+      {showNotice && status && onDismissNotice && onRetrySong && (
+        <LibraryNotice status={status} onDismiss={onDismissNotice} onRetry={onRetrySong} />
+      )}
+      {preparingText && (
+        <p className={styles.preparing} role="status">
+          <span className={styles.preparingDot} aria-hidden="true" />
+          {preparingText}
+        </p>
+      )}
       <div className={styles.countRow}>
         <p className={styles.count}>{filtered.length} {filtered.length === 1 ? "song" : "songs"}</p>
         {downloadsSupported && (
@@ -353,7 +371,7 @@ export function Library({ songs, creds, online, currentSongId, onPlay, onPlayNex
                   active={song.id === currentSongId}
                   saved={isDownloaded(song.id)}
                   dl={dl}
-                  coverSrc={song.coverArt ? coverArtUrl(creds, song.coverArt, "80") : null}
+                  coverSrc={hasArt(song.coverArt) ? coverArtUrl(creds, song.coverArt, "80") : null}
                   introDelay={intro && globalIndex < 14 ? globalIndex * 30 : null}
                   onPlay={playSong}
                   onMore={handleMore}

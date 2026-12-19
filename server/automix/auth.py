@@ -18,6 +18,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import time
 import urllib.parse
 import urllib.request
 
@@ -35,6 +36,25 @@ def _navidrome_ok(user: str, token: str, salt: str) -> bool | None:
             return json.load(r)["subsonic-response"]["status"] == "ok"
     except Exception:
         return None
+
+
+_ok_cache: dict[tuple[str, str, str], float] = {}
+OK_TTL = 600.0
+
+
+def subsonic_user_ok(user: str, token: str, salt: str) -> bool:
+    """Like _navidrome_ok, but remembers a success for 10 minutes: one page of covers is dozens of requests.
+    Fails closed when Navidrome can't be asked."""
+    key = (user, token, salt)
+    now = time.monotonic()
+    if _ok_cache.get(key, 0) > now:
+        return True
+    if _navidrome_ok(user, token, salt):
+        if len(_ok_cache) > 2000:
+            _ok_cache.clear()
+        _ok_cache[key] = now + OK_TTL
+        return True
+    return False
 
 
 def _local_bearer_ok(request: Request) -> bool:

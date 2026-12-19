@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback, useRef, useMemo, useSyncExternalStore } from "react";
 import type { SubsonicCredentials, SubsonicSong, SongAnalysis } from "@/lib/subsonic";
+import { hasArt } from "@/lib/coverArt";
 import { getAllSongs, fetchAnalysis, lookupAnalysis, coverArtUrl } from "@/lib/subsonic";
 import { useAlbumAccent } from "@/lib/albumAccent";
 import { pickNextDJ } from "@/lib/dj";
 import type { AutoMixTrack } from "@/lib/automix";
-import { getAutoMixTracks, findAutoMixTrack } from "@/lib/automix";
+import { getAutoMixTracks, findAutoMixTrack, getLibraryStatus, retrySong, reportPlayFailure } from "@/lib/automix";
+import { visibleSongs, shouldShowNotice, nextOpenedAt, dropStuck, type LibraryStatus } from "@/lib/libraryStatus";
 import {
   saveCredentials, loadCredentials, clearCredentials,
   saveLastPlayed, loadLastPlayed,
   saveView, loadView,
-  saveSongsCache, loadSongsCache,
+  saveSongsCache, loadSongsCache, saveLibraryStatus, loadLibraryStatus,
   saveSetting, loadSetting,
 } from "@/lib/storage";
 import { Login } from "@/components/Login";
@@ -20,7 +22,7 @@ import { NowPlaying } from "@/components/NowPlaying";
 import { AHEAD_COUNT } from "@/lib/ahead";
 import { upcomingSongs } from "@/lib/queue";
 import { NATIVE_QUEUE_AFTER } from "@/lib/nativeQueue";
-import { isNativeApp } from "@/lib/native";
+import { isNativeApp, BrookPlayer } from "@/lib/native";
 import { DiagGate } from "@/components/DiagPanel";
 import { loadDownloads, isDownloaded, subscribeDownloads, downloadsVersion, downloadSongs, downloadsSupported, pruneDownloads } from "@/lib/downloads";
 import { MiniPlayer } from "@/components/MiniPlayer";
@@ -44,6 +46,10 @@ const MemoLibrary = memo(Library);
 export function App() {
   const [creds, setCreds] = useState<SubsonicCredentials | null>(loadCredentials);
   const [allSongs, setSongs] = useState<SubsonicSong[]>([]);
+  const [libStatus, setLibStatus] = useState<LibraryStatus | null>(null);
+  // The Library notice shows once per open: a page load, or a return after 30 min away.
+  const [openedAt, setOpenedAt] = useState(() => Date.now());
+  const [dismissedAt, setDismissedAt] = useState<number | null>(null);
   // Saved songs play with no internet; everything else needs it. Offline, the
   // library, the play order and shuffle only know the saved ones.
   const saved = useSyncExternalStore(subscribeDownloads, downloadsVersion);
@@ -208,10 +214,21 @@ export function App() {
         setCurrentSongId(s[0]!.id);
       }
     };
+    // Songs the server hasn't finished preparing stay hidden (lib/libraryStatus.ts). The saved status
+    // filters the saved list; with no answer from the server, every song shows.
+    const savedStatus = loadLibraryStatus(creds);
+    setLibStatus(savedStatus);
     const cached = loadSongsCache(creds);
-    if (cached?.length) { show(cached); setLoading(false); }
-    getAllSongs(creds)
-      .then((s) => { saveSongsCache(creds, s); show(s); void pruneDownloads(new Set(s.map((x) => x.id))); })
+    if (cached?.length) { show(visibleSongs(cached, savedStatus)); setLoading(false); }
+    const status = getLibraryStatus().then((st) => { saveLibraryStatus(creds, st); return st; },
+      () => (navigator.onLine ? null : savedStatus));
+    Promise.all([getAllSongs(creds), status])
+      .then(([s, st]) => {
+        setLibStatus(st);
+        saveSongsCache(creds, s);
+        show(visibleSongs(s, st));
+        void pruneDownloads(new Set(s.map((x) => x.id)));
+      })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [creds]);
@@ -219,6 +236,49 @@ export function App() {
   useEffect(() => {
     if (currentSong) saveLastPlayed(currentSong.id);
   }, [currentSong]);
+
+  // Coming back after 30 minutes away is a new open: fetch the status again and show the notice anew.
+  // The phone app keeps songs it had to skip (even while locked); pass them on at each open.
+  const reportNativeFailures = useCallback(() => {
+    if (!isNativeApp()) return;
+    BrookPlayer.takeFailures()
+      .then(({ items }) => items.forEach((f) => reportPlayFailure(f.id, f.why)))
+      .catch(() => {});
+  }, []);
+  useEffect(() => { if (creds) reportNativeFailures(); }, [creds, reportNativeFailures]);
+  const refreshStatus = useCallback(() => {
+    if (!creds) return Promise.resolve();
+    reportNativeFailures();
+    // Songs that became ready while the app stayed open appear now, not only after a restart.
+    return Promise.all([getLibraryStatus(), getAllSongs(creds)]).then(([st, s]) => {
+      saveLibraryStatus(creds, st);
+      saveSongsCache(creds, s);
+      setLibStatus(st);
+      setSongs(visibleSongs(s, st));
+    }, () => {});
+  }, [creds, reportNativeFailures]);
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVis = () => {
+      if (document.hidden) { hiddenAt = Date.now(); return; }
+      if (!hiddenAt) return;
+      const now = Date.now();
+      setOpenedAt((prev) => {
+        const next = nextOpenedAt(prev, now - hiddenAt, now);
+        if (next !== prev) void refreshStatus();
+        return next;
+      });
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [refreshStatus]);
+  const handleRetrySong = useCallback(async (id: string) => {
+    const r = await retrySong(id).catch(() => null);
+    if (r?.status === "gone") setLibStatus((st) => dropStuck(st, id));
+    else await refreshStatus();
+  }, [refreshStatus]);
+  const handleDismissNotice = useCallback(() => setDismissedAt(Date.now()), []);
+  const showNotice = shouldShowNotice({ status: libStatus, dismissedAt, openedAt });
 
   useEffect(() => {
     saveView(view);
@@ -231,7 +291,7 @@ export function App() {
   }, []);
 
   const accentStyle = useAlbumAccent(
-    creds && currentSong?.coverArt ? coverArtUrl(creds, currentSong.coverArt, "64") : null,
+    creds && currentSong && hasArt(currentSong.coverArt) ? coverArtUrl(creds, currentSong.coverArt, "64") : null,
   );
 
   // "Original" in the quality menu: save every song on the device. False if the user says no.
@@ -354,7 +414,12 @@ export function App() {
     const canMorph = typeof document.startViewTransition === "function"
       && !window.matchMedia("(min-width: 900px)").matches;
     if (!canMorph) { apply(); return; }
-    document.startViewTransition(() => flushSync(apply));
+    // NowPlaying reads this to skip its cover slide while the view morphs.
+    const root = document.documentElement;
+    root.dataset.morph = "1";
+    const t = document.startViewTransition(() => flushSync(apply));
+    const clear = () => { delete root.dataset.morph; };
+    t.finished.then(clear, clear);
   }, []);
 
   const openLibrary = useCallback((also?: () => void) => changeView("library", also), [changeView]);
@@ -415,6 +480,10 @@ export function App() {
                 currentSongId={currentSong?.id ?? null}
                 onPlay={stablePlay}
                 onPlayNext={stablePlayNext}
+                status={libStatus}
+                showNotice={showNotice}
+                onDismissNotice={handleDismissNotice}
+                onRetrySong={handleRetrySong}
               />
             </div>
           </>
